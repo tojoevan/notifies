@@ -32,11 +32,12 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 ```bash
 cd android
-./gradlew assembleDebug
-# 产物：app/build/outputs/apk/debug/notifies-<versionName>.apk（如 notifies-0.1.2.apk）
+./gradlew assembleRelease
+# 产物：app/build/outputs/apk/release/notifies-<versionName>.apk（如 notifies-0.1.4-202612210245.apk）
+# release 沿用 debug 证书签名，可直接覆盖旧版安装
 ```
 
-手机安装后，在 App 里填服务端地址（如 `http://192.168.1.10:8000`，**手机与电脑需同局域网**），点「保存并启动服务」，允许通知权限。桌面长按添加 notifies 小部件。
+手机安装后，在 App 里填服务端地址（局域网 `http://192.168.1.10:8000`，或公网 `https://notifies.study3d.com`），点「保存并启动服务」，允许通知权限。桌面长按添加 notifies 小部件。
 
 ### 3. 验证闭环
 
