@@ -164,6 +164,7 @@ class NotifyService : Service() {
         val esc = e.optInt("escalate", 0)
         val displayTitle = if (sev == "critical" && esc > 0) "$title  ⚠升级×$esc" else title
         val key = e.getString("key")
+        val badge = active.values.count { it.optString("severity") == "critical" }
 
         // 确认按钮拉起 App，由用户在列表中填写说明后应答
         val ackIntent = Intent(this, MainActivity::class.java).apply {
@@ -182,6 +183,7 @@ class NotifyService : Service() {
         builder.setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle(displayTitle)
             .setContentText(body)
+            .setNumber(badge)
             .setOngoing(sev == "critical")
             .setAutoCancel(sev != "critical")
             .addAction(android.R.drawable.ic_menu_save, "确认", pi)

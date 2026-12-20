@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>notifies · 测试面板</title>
 <style>
-  :root{--bg:#0f1115;--card:#1a1d24;--line:#2a2e38;--txt:#e6e8ee;--mut:#8b90a0}
+  :root{--bg:#f6f7f9;--card:#ffffff;--line:#e3e6eb;--txt:#1f2329;--mut:#6b7280}
   *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);
     font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
   .wrap{max-width:860px;margin:0 auto;padding:28px 20px 60px}
@@ -19,19 +19,19 @@
   .row{display:flex;gap:10px;flex-wrap:wrap}
   button{cursor:pointer;border:0;border-radius:8px;padding:10px 16px;font-size:13px;font-weight:600;color:#fff}
   .critical{background:#e5484d}.warn{background:#f5a524}.info{background:#3e63dd}
-  button.ghost{background:#2a2e38;color:var(--txt);font-weight:500;padding:6px 12px}
+  button.ghost{background:#eef0f4;color:var(--txt);font-weight:500;padding:6px 12px}
   button:disabled{opacity:.4;cursor:not-allowed}
   .field{display:flex;gap:8px;margin-top:12px}
-  input{flex:1;background:#0f1115;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:9px 12px;font-size:13px}
+  input{flex:1;background:#ffffff;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:9px 12px;font-size:13px}
   .ev{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
   .ev:last-child{border-bottom:0}
   .dot{width:9px;height:9px;border-radius:50%;flex:none}
   .dot.critical{background:#e5484d}.dot.warn{background:#f5a524}.dot.info{background:#3e63dd}
   .ev .body{flex:1;min-width:0}.ev .t{font-weight:600}
   .ev .m{color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .pill{font-size:11px;padding:2px 8px;border-radius:20px;background:#2a2e38;color:var(--mut)}
-  .pill.active{color:#f5a524}.pill.ack{color:#46a758}.pill.resolved{color:var(--mut)}
-  .pill .esc{color:#e5484d;font-weight:700}
+  .pill{font-size:11px;padding:2px 8px;border-radius:20px;background:#eef0f4;color:var(--mut)}
+  .pill.active{color:#b45309}.pill.ack{color:#1a7f37}.pill.resolved{color:var(--mut)}
+  .pill .esc{color:#c0353a;font-weight:700}
   .empty{color:var(--mut);text-align:center;padding:24px}
 </style>
 </head>
@@ -80,7 +80,7 @@ function render(){
          <button class="ghost" onclick="act('resolved','${e.source}','${e.key}')">恢复</button>` : '';
     return `<div class="ev">
       <span class="dot ${e.severity}"></span>
-      <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${esc(e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#46a758">应答说明：${esc(e.ack_note)}</div>`:''}</div>
+      <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${esc(e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#1a7f37">应答说明：${esc(e.ack_note)}</div>`:''}</div>
       ${pill}${act}</div>`;
   }).join('');
 }
