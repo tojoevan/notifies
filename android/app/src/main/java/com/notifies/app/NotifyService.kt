@@ -143,8 +143,8 @@ class NotifyService : Service() {
         Store.setBadge(this, critical)
         // Critical 响铃控制：有未确认 critical 才响
         if (critical > 0) startAlarm() else stopAlarm()
-        // 通知 widget 刷新
-        sendBroadcast(Intent(BROADCAST_STATE))
+        // 通知 widget 刷新：必须显式指定 component，否则静态注册的 receiver 收不到隐式广播（Android 8+）
+        sendBroadcast(Intent(this, WidgetUpdateReceiver::class.java).apply { action = BROADCAST_STATE })
     }
 
     private fun showEventNotification(e: JSONObject) {
