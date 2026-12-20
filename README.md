@@ -33,7 +33,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```bash
 cd android
 ./gradlew assembleDebug
-# 产物：app/build/outputs/apk/debug/app-debug.apk
+# 产物：app/build/outputs/apk/debug/notifies-<versionName>.apk（如 notifies-0.1.2.apk）
 ```
 
 手机安装后，在 App 里填服务端地址（如 `http://192.168.1.10:8000`，**手机与电脑需同局域网**），点「保存并启动服务」，允许通知权限。桌面长按添加 notifies 小部件。

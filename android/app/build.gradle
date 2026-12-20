@@ -20,6 +20,12 @@ android {
         versionCode 2
         versionName '0.1.2'
     }
+
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            outputFileName = "notifies-${variant.versionName}.apk"
+        }
+    }
 }
 
 dependencies {
