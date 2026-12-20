@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>notifies · 测试面板</title>
+<style>
+  :root{--bg:#0f1115;--card:#1a1d24;--line:#2a2e38;--txt:#e6e8ee;--mut:#8b90a0}
+  *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);
+    font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:28px 20px 60px}
+  h1{font-size:20px;margin:0 0 4px}h1 small{color:var(--mut);font-weight:400;font-size:13px}
+  .tag{color:var(--mut);font-size:12px;margin-bottom:22px}
+  .stats{display:flex;gap:12px;margin-bottom:22px}
+  .stat{flex:1;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
+  .stat b{font-size:24px;display:block}.stat span{color:var(--mut);font-size:12px}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:20px}
+  .panel h2{font-size:14px;margin:0 0 14px;color:var(--mut);font-weight:600}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  button{cursor:pointer;border:0;border-radius:8px;padding:10px 16px;font-size:13px;font-weight:600;color:#fff}
+  .critical{background:#e5484d}.warn{background:#f5a524}.info{background:#3e63dd}
+  button.ghost{background:#2a2e38;color:var(--txt);font-weight:500;padding:6px 12px}
+  button:disabled{opacity:.4;cursor:not-allowed}
+  .field{display:flex;gap:8px;margin-top:12px}
+  input{flex:1;background:#0f1115;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:9px 12px;font-size:13px}
+  .ev{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .ev:last-child{border-bottom:0}
+  .dot{width:9px;height:9px;border-radius:50%;flex:none}
+  .dot.critical{background:#e5484d}.dot.warn{background:#f5a524}.dot.info{background:#3e63dd}
+  .ev .body{flex:1;min-width:0}.ev .t{font-weight:600}
+  .ev .m{color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pill{font-size:11px;padding:2px 8px;border-radius:20px;background:#2a2e38;color:var(--mut)}
+  .pill.active{color:#f5a524}.pill.ack{color:#46a758}.pill.resolved{color:var(--mut)}
+  .pill .esc{color:#e5484d;font-weight:700}
+  .empty{color:var(--mut);text-align:center;padding:24px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>notifies <small>· 测试面板</small></h1>
+  <div class="tag">X notifies U · 第一版 demo · <span id="ws-state">连接中…</span></div>
+
+  <div class="stats">
+    <div class="stat"><b id="s-badge">0</b><span>角标（未确认 Critical + 未读 Warn）</span></div>
+    <div class="stat"><b id="s-critical">0</b><span>未确认 Critical</span></div>
+  </div>
+
+  <div class="panel">
+    <h2>手动发送</h2>
+    <div class="row">
+      <button class="critical" onclick="send('critical')">Critical</button>
+      <button class="warn" onclick="send('warn')">Warn</button>
+      <button class="info" onclick="send('info')">Info</button>
+    </div>
+    <div class="field">
+      <input id="f-title" placeholder="标题（留空用默认）">
+      <input id="f-key" placeholder="key（留空自动生成）" style="max-width:220px">
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>事件流 <span id="ev-count" class="pill">0</span></h2>
+    <div id="events"><div class="empty">暂无事件，点上面按钮发一条</div></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const api = async (path, opts={}) => (await fetch(path, {headers:{'Content-Type':'application/json'},...opts})).json();
+let events = new Map();
+
+function render(){
+  const list = [...events.values()].sort((a,b)=>b.created_at.localeCompare(a.created_at));
+  $('ev-count').textContent = list.length;
+  if(!list.length){ $('events').innerHTML='<div class="empty">暂无事件，点上面按钮发一条</div>'; return; }
+  $('events').innerHTML = list.map(e=>{
+    const pill = `<span class="pill ${e.state}">${e.state}${e.escalate?' <span class="esc">↑'+e.escalate+'</span>':''}</span>`;
+    const act = e.state==='active'
+      ? `<button class="ghost" onclick="act('ack','${e.source}','${e.key}')">确认</button>
+         <button class="ghost" onclick="act('resolved','${e.source}','${e.key}')">恢复</button>` : '';
+    return `<div class="ev">
+      <span class="dot ${e.severity}"></span>
+      <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${esc(e.body)} · ${e.source}/${e.key}</div></div>
+      ${pill}${act}</div>`;
+  }).join('');
+}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
+function upsert(e){ events.set(e.source+'/'+e.key, e); render(); }
+
+async function refreshStats(){ const s = await api('/api/stats'); $('s-badge').textContent=s.badge; $('s-critical').textContent=s.critical; }
+
+async function send(sev){
+  const title = $('f-title').value.trim() || ({critical:'服务器离线：GXY_66',warn:'证书 7 天后到期：study3d.com',info:'备份完成'}[sev]);
+  const key = $('f-key').value.trim() || (sev+'-'+Date.now());
+  await api('/api/notify',{method:'POST',body:JSON.stringify({source:'test',key,severity:sev,title,
+    body:'测试面板手动触发',data:{}})});
+  $('f-title').value=''; $('f-key').value='';
+}
+async function act(op,source,key){ await api('/api/'+op,{method:'POST',body:JSON.stringify({source,key})}); }
+
+async function init(){
+  const list = await api('/api/events?state=active');
+  list.forEach(upsert); await refreshStats(); render();
+  const proto = location.protocol==='https:'?'wss':'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.onopen = ()=> $('ws-state').textContent='已连接';
+  ws.onclose = ()=> $('ws-state').textContent='断开';
+  ws.onmessage = m=>{
+    const d = JSON.parse(m.data);
+    if(d.type==='snapshot'){ events=new Map(); d.events.forEach(upsert); }
+    else upsert(d.event);
+    refreshStats();
+  };
+}
+init();
+</script>
+</body>
+</html>

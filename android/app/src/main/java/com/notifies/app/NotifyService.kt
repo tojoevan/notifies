@@ -1,0 +1,254 @@
+package com.notifies.app
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** 前台服务：维持 WebSocket 长连接，按分级发通知；Critical 循环响铃直到确认。 */
+class NotifyService : Service() {
+    companion object {
+        const val TAG = "notifies"
+        const val CH_CRITICAL = "critical"
+        const val CH_WARN = "warn"
+        const val CH_INFO = "info"
+        const val ACTION_ACK = "com.notifies.ACK"
+        const val ACTION_STOP_ALARM = "com.notifies.STOP_ALARM"
+        const val BROADCAST_STATE = "com.notifies.STATE"
+        const val ACTION_ACK_ALL = "com.notifies.ACK_ALL"
+
+        fun start(ctx: Context) {
+            val i = Intent(ctx, NotifyService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i)
+            else ctx.startService(i)
+        }
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private var ws: WebSocket? = null
+    private var client: OkHttpClient? = null
+    private var alarm: MediaPlayer? = null
+    private val active = LinkedHashMap<String, JSONObject>() // key -> event
+    private var reconnect = 0
+    private val reconnectHandler = Handler(Looper.getMainLooper())
+
+    override fun onCreate() {
+        super.onCreate()
+        createChannels()
+        startForeground(1, foregroundNotification())
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_ACK -> intent.getStringExtra("key")?.let { ack(it) }
+            ACTION_ACK_ALL -> ackAll()
+            ACTION_STOP_ALARM -> stopAlarm()
+            else -> connect()
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun connect() {
+        val server = Store.server(this)
+        if (server.isBlank()) { Log.w(TAG, "server 未配置，跳过连接"); return }
+        val wsUrl = server.replace("http://", "ws://").replace("https://", "wss://")
+            .trimEnd('/') + "/ws"
+        client = OkHttpClient.Builder().build()
+        val req = Request.Builder().url(wsUrl).build()
+        ws = client!!.newWebSocket(req, object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                Log.i(TAG, "WS connected"); reconnect = 0
+            }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                main.post { handleMessage(text) }
+            }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
+                Log.w(TAG, "WS failure: ${t.message}"); scheduleReconnect()
+            }
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                scheduleReconnect()
+            }
+        })
+    }
+
+    private fun scheduleReconnect() {
+        reconnectHandler.removeCallbacksAndMessages(null)
+        val delay = minOf(500L * (1 shl minOf(reconnect, 5)), 15000L)
+        reconnect++
+        reconnectHandler.postDelayed({ connect() }, delay)
+    }
+
+    private fun handleMessage(text: String) {
+        try {
+            val msg = JSONObject(text)
+            when (msg.optString("type")) {
+                "snapshot" -> {
+                    active.clear()
+                    val arr = msg.optJSONArray("events") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val e = arr.getJSONObject(i)
+                        active[e.getString("key")] = e
+                    }
+                    reconcile()
+                }
+                "new", "update", "escalate" -> {
+                    val e = msg.getJSONObject("event")
+                    active[e.getString("key")] = e
+                    showEventNotification(e)
+                    reconcile()
+                }
+                "ack", "resolved" -> {
+                    val e = msg.getJSONObject("event")
+                    active.remove(e.getString("key"))
+                    val nm = getSystemService(NotificationManager::class.java)
+                    nm.cancel(e.getString("key").hashCode())
+                    reconcile()
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "handleMessage error", e)
+        }
+    }
+
+    private fun reconcile() {
+        // 持久化待确认事件供 widget 读取
+        val arr = JSONArray()
+        var critical = 0
+        for (e in active.values) {
+            arr.put(e)
+            if (e.optString("severity") == "critical") critical++
+        }
+        Store.setEvents(this, arr.toString())
+        Store.setBadge(this, critical)
+        // Critical 响铃控制：有未确认 critical 才响
+        if (critical > 0) startAlarm() else stopAlarm()
+        // 通知 widget 刷新
+        sendBroadcast(Intent(BROADCAST_STATE))
+    }
+
+    private fun showEventNotification(e: JSONObject) {
+        val sev = e.optString("severity")
+        val channel = when (sev) {
+            "critical" -> CH_CRITICAL
+            "warn" -> CH_WARN
+            else -> CH_INFO
+        }
+        val title = e.optString("title")
+        val body = e.optString("body")
+        val esc = e.optInt("escalate", 0)
+        val displayTitle = if (sev == "critical" && esc > 0) "$title  ⚠升级×$esc" else title
+        val key = e.getString("key")
+
+        val ackIntent = Intent(this, NotifyService::class.java).apply {
+            action = ACTION_ACK; putExtra("key", key)
+        }
+        val pi = PendingIntent.getService(
+            this, key.hashCode(), ackIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            android.app.Notification.Builder(this, channel)
+        else android.app.Notification.Builder(this)
+
+        builder.setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle(displayTitle)
+            .setContentText(body)
+            .setOngoing(sev == "critical")
+            .setAutoCancel(sev != "critical")
+            .addAction(android.R.drawable.ic_menu_save, "确认", pi)
+
+        getSystemService(NotificationManager::class.java)
+            .notify(key.hashCode(), builder.build())
+    }
+
+    private fun startAlarm() {
+        if (alarm != null) return
+        try {
+            alarm = MediaPlayer.create(this, android.provider.Settings.System.DEFAULT_ALARM_ALERT_URI)
+            alarm?.apply {
+                isLooping = true
+                setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                start()
+            }
+        } catch (e: Exception) { Log.w(TAG, "alarm start failed: ${e.message}") }
+    }
+
+    private fun stopAlarm() {
+        alarm?.let { try { it.stop(); it.release() } catch (_: Exception) {} }
+        alarm = null
+    }
+
+    private fun ack(key: String) {
+        val server = Store.server(this).trimEnd('/')
+        if (server.isBlank()) return
+        val body = JSONObject().apply {
+            put("source", active[key]?.optString("source") ?: "test")
+            put("key", key)
+        }.toString()
+        Thread {
+            try {
+                val req = okhttp3.Request.Builder().url("$server/api/ack")
+                    .post(body.toRequestBody("application/json".toMediaType())).build()
+                OkHttpClient().newCall(req).execute().close()
+            } catch (e: Exception) { Log.w(TAG, "ack failed: ${e.message}") }
+        }.start()
+    }
+
+    private fun ackAll() {
+        val keys = active.keys.toList()
+        keys.forEach { ack(it) }
+    }
+
+    private fun createChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(NotificationManager::class.java)
+        val defs = listOf(
+            Triple(CH_CRITICAL, "紧急", NotificationManager.IMPORTANCE_HIGH),
+            Triple(CH_WARN, "警告", NotificationManager.IMPORTANCE_DEFAULT),
+            Triple(CH_INFO, "信息", NotificationManager.IMPORTANCE_LOW)
+        )
+        defs.forEach { (id, name, imp) ->
+            if (nm.getNotificationChannel(id) == null)
+                nm.createNotificationChannel(NotificationChannel(id, name, imp))
+        }
+    }
+
+    private fun foregroundNotification(): android.app.Notification {
+        val intent = Intent(this, MainActivity::class.java)
+        val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            android.app.Notification.Builder(this, CH_INFO)
+        else android.app.Notification.Builder(this)
+        return b.setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("notifies 运行中")
+            .setContentText("X notifies U")
+            .setContentIntent(pi).build()
+    }
+
+    override fun onDestroy() {
+        ws?.cancel(); stopAlarm()
+        reconnectHandler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+}
