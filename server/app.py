@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 DB_PATH = os.getenv("NOTIFIES_DB", os.path.join(os.path.dirname(__file__), "notifies.db"))
+APK_DIR = os.path.join(os.path.dirname(__file__), "apks")
 # demo 用秒级阶梯便于观察；正式版改分钟级
 ESCALATE_STEPS = [int(x) for x in os.getenv("NOTIFIES_ESCALATE_STEPS", "10,20,30").split(",")]
 TICK = float(os.getenv("NOTIFIES_TICK", "2"))
@@ -27,7 +28,11 @@ _conn.execute("""CREATE TABLE IF NOT EXISTS events (
     state TEXT NOT NULL DEFAULT 'active',
     escalate INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, acked_at TEXT,
+    ack_note TEXT,
     PRIMARY KEY (source, key))""")
+# 旧库迁移：缺列则补（SQLite ADD COLUMN 幂等保护）
+if "ack_note" not in {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}:
+    _conn.execute("ALTER TABLE events ADD COLUMN ack_note TEXT")
 _conn.commit()
 
 
@@ -129,7 +134,7 @@ async def notify(n: NotifyIn):
         else:
             # 新建或已结束的 key 重新激活：重置升级进度
             _conn.execute(
-                "INSERT OR REPLACE INTO events VALUES (?,?,?,?,?,?,'active',0,?,?,NULL)",
+                "INSERT OR REPLACE INTO events VALUES (?,?,?,?,?,?,'active',0,?,?,NULL,NULL)",
                 (n.source, n.key, n.severity, n.title, n.body, json.dumps(n.data), ts, ts))
             kind = "new"
         _conn.commit()
@@ -142,11 +147,12 @@ async def notify(n: NotifyIn):
 @app.post("/api/ack")
 async def ack(body: dict):
     source, key = body.get("source", "test"), body.get("key")
+    note = (body.get("note") or "").strip()
     ts = now()
     with _lock:
         _conn.execute(
-            "UPDATE events SET state='ack',acked_at=?,updated_at=? "
-            "WHERE source=? AND key=? AND state='active'", (ts, ts, source, key))
+            "UPDATE events SET state='ack',acked_at=?,updated_at=?,ack_note=? "
+            "WHERE source=? AND key=? AND state='active'", (ts, ts, note, source, key))
         _conn.commit()
         row = _conn.execute(
             "SELECT * FROM events WHERE source=? AND key=?", (source, key)).fetchone()
@@ -204,6 +210,31 @@ async def ws(ws: WebSocket):
             await ws.receive_text()  # 客户端心跳/占位；下行广播为主
     except WebSocketDisconnect:
         hub.disconnect(ws)
+
+
+@app.get("/api/apk")
+async def apk_info():
+    """返回托管 APK 的文件名与版本（供 App 显示/下载）。"""
+    if not os.path.isdir(APK_DIR):
+        return {"name": None, "version": None}
+    files = [f for f in os.listdir(APK_DIR) if f.endswith(".apk")]
+    if not files:
+        return {"name": None, "version": None}
+    name = max(files, key=lambda f: os.path.getmtime(os.path.join(APK_DIR, f)))
+    version = name[len("notifies-"):-len(".apk")] if name.startswith("notifies-") else name
+    return {"name": name, "version": version, "url": "/download"}
+
+
+@app.get("/download")
+async def download():
+    if not os.path.isdir(APK_DIR):
+        return JSONResponse({"error": "no apk"}, status_code=404)
+    files = [f for f in os.listdir(APK_DIR) if f.endswith(".apk")]
+    if not files:
+        return JSONResponse({"error": "no apk"}, status_code=404)
+    name = max(files, key=lambda f: os.path.getmtime(os.path.join(APK_DIR, f)))
+    return FileResponse(os.path.join(APK_DIR, name), filename=name,
+                        media_type="application/vnd.android.package-archive")
 
 
 @app.get("/")

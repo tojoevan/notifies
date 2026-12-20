@@ -30,7 +30,6 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
-        <receiver android:name=".AckReceiver" android:exported="false" />
 
         <receiver
             android:name=".NotifiesWidget"

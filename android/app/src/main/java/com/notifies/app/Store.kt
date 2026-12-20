@@ -9,6 +9,7 @@ object Store {
     private const val K_EVENTS = "events"
     private const val K_BADGE = "badge"
     private const val K_RECV = "recv"
+    private const val K_ALARM = "alarm"
 
     fun server(ctx: Context): String =
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_SERVER, "") ?: ""
@@ -33,6 +34,13 @@ object Store {
     fun addReceived(ctx: Context) {
         val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
         sp.edit().putInt(K_RECV, sp.getInt(K_RECV, 0) + 1).apply()
+    }
+
+    fun alarmState(ctx: Context): String =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_ALARM, "未触发") ?: "未触发"
+
+    fun setAlarmState(ctx: Context, s: String) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(K_ALARM, s).apply()
     }
 
     fun badge(ctx: Context): Int =

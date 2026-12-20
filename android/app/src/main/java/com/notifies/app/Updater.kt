@@ -74,8 +74,8 @@ object Updater {
 
     /** 语义化版本比较：a 比 b 新返回 true。非数字段回退字符串不等判断。 */
     private fun newer(a: String, b: String): Boolean {
-        val pa = a.split(".").mapNotNull { it.toIntOrNull() }
-        val pb = b.split(".").mapNotNull { it.toIntOrNull() }
+        val pa = a.split(".").mapNotNull { it.substringBefore('-').substringBefore('+').toIntOrNull() }
+        val pb = b.split(".").mapNotNull { it.substringBefore('-').substringBefore('+').toIntOrNull() }
         if (pa.isEmpty() || pb.isEmpty()) return a != b
         for (i in 0 until maxOf(pa.size, pb.size)) {
             val x = pa.getOrElse(i) { 0 }

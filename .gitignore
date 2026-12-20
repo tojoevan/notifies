@@ -1,6 +1,7 @@
 # Python
 server/.venv/
 server/notifies.db
+server/apks/
 __pycache__/
 *.pyc
 

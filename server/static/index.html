@@ -80,7 +80,7 @@ function render(){
          <button class="ghost" onclick="act('resolved','${e.source}','${e.key}')">恢复</button>` : '';
     return `<div class="ev">
       <span class="dot ${e.severity}"></span>
-      <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${esc(e.body)} · ${e.source}/${e.key}</div></div>
+      <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${esc(e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#46a758">应答说明：${esc(e.ack_note)}</div>`:''}</div>
       ${pill}${act}</div>`;
   }).join('');
 }

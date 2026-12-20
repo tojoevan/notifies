@@ -4,10 +4,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -32,7 +35,6 @@ class NotifyService : Service() {
         const val ACTION_ACK = "com.notifies.ACK"
         const val ACTION_STOP_ALARM = "com.notifies.STOP_ALARM"
         const val BROADCAST_STATE = "com.notifies.STATE"
-        const val ACTION_ACK_ALL = "com.notifies.ACK_ALL"
 
         fun start(ctx: Context) {
             val i = Intent(ctx, NotifyService::class.java)
@@ -57,8 +59,9 @@ class NotifyService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_ACK -> intent.getStringExtra("key")?.let { ack(it) }
-            ACTION_ACK_ALL -> ackAll()
+            ACTION_ACK -> intent.getStringExtra("key")?.let {
+                ack(it, intent.getStringExtra("note") ?: "")
+            }
             ACTION_STOP_ALARM -> stopAlarm()
             else -> connect()
         }
@@ -143,8 +146,10 @@ class NotifyService : Service() {
         Store.setBadge(this, critical)
         // Critical 响铃控制：有未确认 critical 才响
         if (critical > 0) startAlarm() else stopAlarm()
-        // 通知 widget 刷新：必须显式指定 component，否则静态注册的 receiver 收不到隐式广播（Android 8+）
-        sendBroadcast(Intent(this, WidgetUpdateReceiver::class.java).apply { action = BROADCAST_STATE })
+        // 直接刷新 widget（绕开广播在后台的限制）
+        val awm = AppWidgetManager.getInstance(this)
+        val ids = awm.getAppWidgetIds(ComponentName(this, NotifiesWidget::class.java))
+        for (id in ids) NotifiesWidget.refreshOne(this, awm, id)
     }
 
     private fun showEventNotification(e: JSONObject) {
@@ -160,10 +165,13 @@ class NotifyService : Service() {
         val displayTitle = if (sev == "critical" && esc > 0) "$title  ⚠升级×$esc" else title
         val key = e.getString("key")
 
-        val ackIntent = Intent(this, NotifyService::class.java).apply {
-            action = ACTION_ACK; putExtra("key", key)
+        // 确认按钮拉起 App，由用户在列表中填写说明后应答
+        val ackIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("open_pending", true)
+            putExtra("focus_key", key)
         }
-        val pi = PendingIntent.getService(
+        val pi = PendingIntent.getActivity(
             this, key.hashCode(), ackIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
@@ -185,7 +193,14 @@ class NotifyService : Service() {
     private fun startAlarm() {
         if (alarm != null) return
         try {
-            alarm = MediaPlayer.create(this, android.provider.Settings.System.DEFAULT_ALARM_ALERT_URI)
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getValidRingtoneUri(this)
+            alarm = if (uri != null) MediaPlayer.create(this, uri) else null
+            if (alarm == null) {
+                Store.setAlarmState(this, "创建失败(无可用铃声)")
+                Log.w(TAG, "alarm create failed, uri=$uri")
+                return
+            }
             alarm?.apply {
                 isLooping = true
                 setAudioAttributes(AudioAttributes.Builder()
@@ -193,20 +208,26 @@ class NotifyService : Service() {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                 start()
             }
-        } catch (e: Exception) { Log.w(TAG, "alarm start failed: ${e.message}") }
+            Store.setAlarmState(this, "响铃中")
+        } catch (e: Exception) {
+            Store.setAlarmState(this, "异常:${e.message}")
+            Log.w(TAG, "alarm start failed: ${e.message}")
+        }
     }
 
     private fun stopAlarm() {
         alarm?.let { try { it.stop(); it.release() } catch (_: Exception) {} }
         alarm = null
+        Store.setAlarmState(this, "停止")
     }
 
-    private fun ack(key: String) {
+    private fun ack(key: String, note: String = "") {
         val server = Store.server(this).trimEnd('/')
         if (server.isBlank()) return
         val body = JSONObject().apply {
             put("source", active[key]?.optString("source") ?: "test")
             put("key", key)
+            if (note.isNotBlank()) put("note", note)
         }.toString()
         Thread {
             try {
@@ -215,11 +236,6 @@ class NotifyService : Service() {
                 OkHttpClient().newCall(req).execute().close()
             } catch (e: Exception) { Log.w(TAG, "ack failed: ${e.message}") }
         }.start()
-    }
-
-    private fun ackAll() {
-        val keys = active.keys.toList()
-        keys.forEach { ack(it) }
     }
 
     private fun createChannels() {
