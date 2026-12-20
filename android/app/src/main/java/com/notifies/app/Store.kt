@@ -8,6 +8,7 @@ object Store {
     private const val K_SERVER = "server"
     private const val K_EVENTS = "events"
     private const val K_BADGE = "badge"
+    private const val K_RECV = "recv"
 
     fun server(ctx: Context): String =
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_SERVER, "") ?: ""
@@ -22,7 +23,16 @@ object Store {
 
     fun setEvents(ctx: Context, json: String) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
-            .putString(K_EVENTS, json).putInt(K_BADGE, 0).apply()
+            .putString(K_EVENTS, json).apply()
+    }
+
+    /** 诊断：累计收到的下行消息帧数 */
+    fun received(ctx: Context): Int =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(K_RECV, 0)
+
+    fun addReceived(ctx: Context) {
+        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        sp.edit().putInt(K_RECV, sp.getInt(K_RECV, 0) + 1).apply()
     }
 
     fun badge(ctx: Context): Int =

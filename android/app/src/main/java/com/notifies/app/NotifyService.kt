@@ -98,6 +98,7 @@ class NotifyService : Service() {
     }
 
     private fun handleMessage(text: String) {
+        Store.addReceived(this)
         try {
             val msg = JSONObject(text)
             when (msg.optString("type")) {
@@ -113,7 +114,8 @@ class NotifyService : Service() {
                 "new", "update", "escalate" -> {
                     val e = msg.getJSONObject("event")
                     active[e.getString("key")] = e
-                    showEventNotification(e)
+                    try { showEventNotification(e) }
+                    catch (e2: Exception) { Log.e(TAG, "notify failed", e2) }
                     reconcile()
                 }
                 "ack", "resolved" -> {

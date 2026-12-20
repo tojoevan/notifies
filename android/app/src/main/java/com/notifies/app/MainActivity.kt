@@ -14,6 +14,8 @@ import android.widget.Toast
 class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var status: TextView
+    private lateinit var updateView: TextView
+    private var updateResult: Updater.Result? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,6 +48,12 @@ class MainActivity : Activity() {
             setTextColor(0xFF8B90A0.toInt())
             setPadding(0, 32, 0, 0)
         }
+        updateView = TextView(this).apply {
+            text = "版本：${Updater.currentVersion(this@MainActivity)} · 检查更新中…"
+            textSize = 13f
+            setTextColor(0xFF8B90A0.toInt())
+            setPadding(0, 24, 0, 0)
+        }
         val hint = TextView(this).apply {
             text = "提示：手机与服务端需在同一网络。首次请允许通知权限。\n" +
                    "桌面长按 → 小部件 → notifies 可添加待确认小部件。"
@@ -54,7 +62,8 @@ class MainActivity : Activity() {
             setPadding(0, 32, 0, 0)
         }
         root.addView(title); root.addView(sub); root.addView(input)
-        root.addView(save); root.addView(stop); root.addView(status); root.addView(hint)
+        root.addView(save); root.addView(stop); root.addView(status)
+        root.addView(updateView); root.addView(hint)
         setContentView(root)
 
         save.setOnClickListener {
@@ -75,13 +84,35 @@ class MainActivity : Activity() {
             refreshStatus()
         }
         refreshStatus()
+        checkUpdate()
+    }
+
+    private fun checkUpdate() {
+        updateView.text = "版本：${Updater.currentVersion(this)} · 检查更新中…"
+        updateView.setOnClickListener(null)
+        Updater.check(this) { r ->
+            updateResult = r
+            if (r.hasUpdate) {
+                updateView.text = "版本：${r.current} → 新版本 ${r.latest} 可用 · 点击下载安装"
+                updateView.setTextColor(0xFF4C9AFF.toInt())
+                updateView.setOnClickListener { Updater.open(this, r) }
+                Toast.makeText(this, "发现新版本 ${r.latest}", Toast.LENGTH_SHORT).show()
+            } else {
+                updateView.text = if (r.latest == null)
+                    "版本：${r.current} · 更新检查失败（需联网）· 点击重试"
+                else "版本：${r.current} · 已是最新"
+                updateView.setTextColor(0xFF8B90A0.toInt())
+                updateView.setOnClickListener { checkUpdate() }
+            }
+        }
     }
 
     override fun onResume() { super.onResume(); refreshStatus() }
 
     private fun refreshStatus() {
         val s = Store.server(this)
-        status.text = if (s.isBlank()) "状态：未配置服务器" else "服务器：$s\n待确认角标：${Store.badge(this)}"
+        status.text = if (s.isBlank()) "状态：未配置服务器"
+        else "服务器：$s\n待确认角标：${Store.badge(this)}\n已收消息帧：${Store.received(this)}"
     }
 
     private fun requestNotificationPermission() {
