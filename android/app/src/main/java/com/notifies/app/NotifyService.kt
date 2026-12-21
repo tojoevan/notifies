@@ -34,6 +34,7 @@ class NotifyService : Service() {
         const val CH_INFO = "info"
         const val ACTION_ACK = "com.notifies.ACK"
         const val ACTION_STOP_ALARM = "com.notifies.STOP_ALARM"
+        const val ACTION_RESTORE = "com.notifies.RESTORE"
         const val BROADCAST_STATE = "com.notifies.STATE"
 
         @Volatile var instance: NotifyService? = null
@@ -65,6 +66,17 @@ class NotifyService : Service() {
     fun markViewed() {
         muted = true
         stopAlarm()
+        restoreMissing()
+    }
+
+    /** 通知栏里缺失的未确认事件补发通知，保证图标角标只在确认后才撤销。 */
+    private fun restoreMissing() {
+        val nm = getSystemService(NotificationManager::class.java)
+        val shown = nm.activeNotifications.map { it.id }.toSet()
+        for (e in active.values) {
+            if (e.getString("key").hashCode() in shown) continue
+            try { showEventNotification(e) } catch (ex: Exception) { Log.e(TAG, "restore failed", ex) }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -73,6 +85,14 @@ class NotifyService : Service() {
                 ack(it, intent.getStringExtra("note") ?: "")
             }
             ACTION_STOP_ALARM -> markViewed()
+            ACTION_RESTORE -> {
+                val key = intent.getStringExtra("key")
+                val e = if (key != null) active[key] else null
+                if (e != null) {
+                    // 用户划掉了通知但消息仍未确认：立刻重建，角标随之恢复
+                    try { showEventNotification(e) } catch (ex: Exception) { Log.e(TAG, "restore notify failed", ex) }
+                } else connect() // 进程/状态已丢失：重连让 snapshot 重建全部未确认通知
+            }
             else -> connect()
         }
         return START_STICKY
@@ -133,13 +153,7 @@ class NotifyService : Service() {
                     }
                     // 重连/重启后重建未确认事件的通知，否则角标与通知栏会缺失；
                     // 通知栏里已有的不重复发（否则每次重连/快照都会再弹一次横幅）
-                    val nm = getSystemService(NotificationManager::class.java)
-                    val shown = nm.activeNotifications.map { it.id }.toSet()
-                    for (e in active.values) {
-                        if (e.getString("key").hashCode() in shown) continue
-                        try { showEventNotification(e) }
-                        catch (e2: Exception) { Log.e(TAG, "notify failed", e2) }
-                    }
+                    restoreMissing()
                     reconcile()
                 }
                 "new", "update", "escalate" -> {
@@ -207,6 +221,15 @@ class NotifyService : Service() {
             this, key.hashCode(), ackIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
+        // 用户手动划掉通知但消息还未确认：触发重建，保证角标只在确认后才撤销
+        val delIntent = Intent(this, NotifyService::class.java).apply {
+            action = ACTION_RESTORE
+            putExtra("key", key)
+        }
+        val delPi = PendingIntent.getService(
+            this, key.hashCode() xor 0x5A5A, delIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             android.app.Notification.Builder(this, channel)
         else android.app.Notification.Builder(this)
@@ -216,9 +239,10 @@ class NotifyService : Service() {
             .setContentText(body)
             .setNumber(badge)
             .setBadgeIconType(android.app.Notification.BADGE_ICON_SMALL)
-            .setOngoing(false)
+            .setOngoing(sev == "critical") // 紧急通知不可划掉，确认后才撤销（角标同理）
             .setOnlyAlertOnce(true) // 同一条消息更新/重建只响一次，不再反复弹横幅
             .setAutoCancel(sev != "critical")
+            .setDeleteIntent(delPi)
             .addAction(android.R.drawable.ic_menu_save, "确认", pi)
 
         getSystemService(NotificationManager::class.java)
