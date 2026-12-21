@@ -626,6 +626,26 @@ async def events(state: str | None = None, since: int | None = None,
     return [row2dict(r) for r in rows]
 
 
+@app.get("/api/poll")
+async def poll(since: int | None = None, user: dict = Depends(require_personal_user)):
+    """保底轮询：一次请求拿到当前 active 快照 + 游标 + 断线期间变更，供 App 后台兜底拉取。"""
+    owner = user["sub"]
+    with _lock:
+        active_rows = _conn.execute(
+            "SELECT * FROM events WHERE owner=? AND state='active' ORDER BY created_at",
+            (owner,)).fetchall()
+        max_seq = _conn.execute(
+            "SELECT COALESCE(MAX(seq),0) AS n FROM events WHERE owner=?", (owner,)).fetchone()["n"]
+        change_rows = []
+        if since is not None:
+            change_rows = _conn.execute(
+                "SELECT * FROM events WHERE owner=? AND seq>? ORDER BY seq ASC LIMIT 100",
+                (owner, since)).fetchall()
+    return {"seq": max_seq,
+            "active": [row2dict(r) for r in active_rows],
+            "changes": [row2dict(r) for r in change_rows]}
+
+
 @app.get("/api/stats")
 async def stats(user: dict = Depends(require_personal_user)):
     owner = user["sub"]

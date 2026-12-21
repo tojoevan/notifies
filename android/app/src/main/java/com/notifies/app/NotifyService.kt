@@ -1,6 +1,5 @@
 package com.notifies.app
 
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -11,7 +10,6 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -59,15 +57,40 @@ class NotifyService : Service() {
     private var muted = false // 用户已打开 App 看过消息：同一批未确认消息不再响铃，新消息到来后恢复
     private var refreshedOnce = false // 进程启动后首次快照强制刷新一次通知，确保升级后角标状态正确
     private var suppressRestore = false // refreshBadge 主动换 id 重建期间，忽略旧通知 cancel 触发的 ACTION_RESTORE
-    private fun notifId(key: String) = key.hashCode() + Store.idSalt(this)
+    private fun notifId(key: String) = Notif.notifId(this, key)
+    @Volatile private var wsConnected = false
+    private val netCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            main.post {
+                if (!wsConnected && Store.token(this@NotifyService).isNotBlank()) reconnectNow()
+            }
+        }
+    }
     private val reconnectHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
         instance = this
-        createChannels()
+        Notif.createChannels(this)
         startForeground(1, foregroundNotification())
+        // 后台保底轮询：每 15 分钟检查一次（WS 在线时由 WS 实时推送，不消耗该轮询）
+        PollWorker.schedule(this)
+        // 网络恢复（切换 Wi-Fi/蜂窝、飞行模式结束）时立即重连，不等退避计时
+        try {
+            getSystemService(android.net.ConnectivityManager::class.java)
+                ?.registerDefaultNetworkCallback(netCallback)
+        } catch (e: Exception) { Log.w(TAG, "register network callback failed: ${e.message}") }
     }
+
+    /** 供后台轮询触发：立即重连 WebSocket（跳过退避等待）。 */
+    fun reconnectNow() {
+        if (wsConnected) return
+        reconnectHandler.removeCallbacksAndMessages(null)
+        reconnect = 0
+        connect()
+    }
+
+    fun isWsConnected() = wsConnected
 
     /** 用户在 App 中查看了消息：停止响铃，但消息仍保持待确认。 */
     fun markViewed() {
@@ -144,6 +167,7 @@ class NotifyService : Service() {
         // 否则 cancel 触发的 onFailure 会再次调度重连，形成每秒重连风暴，snapshot 反复弹横幅
         val old = ws
         ws = null
+        wsConnected = false
         old?.cancel()
         val server = Store.server(this)
         if (server.isBlank()) { Log.w(TAG, "server 未配置，跳过连接"); return }
@@ -151,11 +175,13 @@ class NotifyService : Service() {
         if (token.isBlank()) { Log.w(TAG, "未登录，跳过连接"); return }
         val wsUrl = server.replace("http://", "ws://").replace("https://", "wss://")
             .trimEnd('/') + "/ws" + (Store.lastSeq(this).let { if (it > 0) "?since=$it" else "" })
-        client = OkHttpClient.Builder().build()
+        // pingInterval 25s：主动心跳，既防 NAT/代理静默断连，也能及时发现半开连接并重连
+        client = OkHttpClient.Builder().pingInterval(25, java.util.concurrent.TimeUnit.SECONDS).build()
         val req = Request.Builder().url(wsUrl).header("Authorization", "Bearer $token").build()
         ws = client!!.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
                 if (webSocket !== ws) return
+                wsConnected = true
                 Log.i(TAG, "WS connected"); reconnect = 0
                 getSystemService(NotificationManager::class.java).cancel(2)
             }
@@ -165,11 +191,13 @@ class NotifyService : Service() {
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
                 if (webSocket !== ws) return
+                wsConnected = false
                 if (response?.code == 401 || response?.code == 403) { onAuthExpired(); return }
                 Log.w(TAG, "WS failure: ${t.message}"); scheduleReconnect()
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (webSocket !== ws) return
+                wsConnected = false
                 scheduleReconnect()
             }
         })
@@ -314,107 +342,8 @@ class NotifyService : Service() {
     }
 
     private fun showEventNotification(e: JSONObject, silent: Boolean = false) {
-        val sev = e.optString("severity")
-        val channel = if (silent) CH_SILENT else when (sev) {
-            "critical" -> CH_CRITICAL
-            "warn" -> CH_WARN
-            else -> CH_INFO
-        }
-        val title = e.optString("title")
-        val body = e.optString("body")
-        val esc = e.optInt("escalate", 0)
-        val displayTitle = if (sev == "critical" && esc > 0) "$title  ⚠升级×$esc" else title
-        val key = e.getString("key")
         val badge = active.values.count { it.optString("severity") == "critical" }
-
-        // 确认按钮拉起 App，由用户在列表中填写说明后应答
-        val ackIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra("open_pending", true)
-            putExtra("focus_key", key)
-        }
-        val pi = PendingIntent.getActivity(
-            this, key.hashCode(), ackIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-
-        // 点击通知：配置了 click_url 则打开链接，否则打开 App 定位到该条消息
-        val clickUrl = e.optString("click_url")
-        val contentPi = if (clickUrl.startsWith("http://") || clickUrl.startsWith("https://")) {
-            val view = Intent(Intent.ACTION_VIEW, Uri.parse(clickUrl)).apply {
-                addCategory(Intent.CATEGORY_BROWSABLE)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            PendingIntent.getActivity(
-                this, key.hashCode() xor 0x1111, view,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        } else {
-            val open = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra("open_pending", true)
-                putExtra("focus_key", key)
-            }
-            PendingIntent.getActivity(
-                this, key.hashCode() xor 0x2222, open,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        }
-
-        // 用户手动划掉通知但消息还未确认：触发重建，保证角标只在确认后才撤销
-        val delIntent = Intent(this, NotifyService::class.java).apply {
-            action = ACTION_RESTORE
-            putExtra("key", key)
-        }
-        val delPi = PendingIntent.getService(
-            this, key.hashCode() xor 0x5A5A, delIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            android.app.Notification.Builder(this, channel)
-        else android.app.Notification.Builder(this)
-
-        builder.setSmallIcon(R.drawable.ic_launcher)
-            .setContentTitle(displayTitle)
-            .setContentText(body)
-            .setNumber(badge)
-            .setBadgeIconType(android.app.Notification.BADGE_ICON_SMALL)
-            .setOngoing(false) // HyperOS 下 ongoing 通知不计入桌面角标，必须保持 false
-            .setOnlyAlertOnce(true) // 同一条消息更新/重建只响一次，不再反复弹横幅
-            .setAutoCancel(sev != "critical")
-            .setDeleteIntent(delPi)
-            .setContentIntent(contentPi)
-
-        // 自定义动作按钮（最多 2 个，加上固定的「确认」共 3 个，Android 通知栏上限）
-        val acts = e.optJSONArray("actions") ?: JSONArray()
-        for (i in 0 until minOf(acts.length(), 2)) {
-            val a = acts.optJSONObject(i) ?: continue
-            val label = a.optString("label")
-            val url = a.optString("url")
-            if (label.isBlank() || !(url.startsWith("http://") || url.startsWith("https://"))) continue
-            val actPi = if (a.optString("action") == "http") {
-                val req = Intent(this, NotifyService::class.java).apply {
-                    action = ACTION_HTTP
-                    putExtra("label", label)
-                    putExtra("url", url)
-                    putExtra("method", a.optString("method", "GET"))
-                    putExtra("body", a.optString("body", ""))
-                }
-                PendingIntent.getService(
-                    this, key.hashCode() xor (0x3000 + i), req,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            } else {
-                val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                    addCategory(Intent.CATEGORY_BROWSABLE)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                PendingIntent.getActivity(
-                    this, key.hashCode() xor (0x4000 + i), view,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            }
-            builder.addAction(android.R.drawable.ic_menu_share, label, actPi)
-        }
-        builder.addAction(android.R.drawable.ic_menu_save, "确认", pi)
-
-        getSystemService(NotificationManager::class.java)
-            .notify(notifId(key), builder.build())
+        Notif.show(this, e, silent, badge)
     }
 
     /** 执行通知按钮的 HTTP 动作（GET/POST 等），结果用 Toast 提示。 */
@@ -493,27 +422,6 @@ class NotifyService : Service() {
         }.start()
     }
 
-    private fun createChannels() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = getSystemService(NotificationManager::class.java)
-        val defs = listOf(
-            Triple(CH_CRITICAL, "紧急", NotificationManager.IMPORTANCE_HIGH),
-            Triple(CH_WARN, "警告", NotificationManager.IMPORTANCE_DEFAULT),
-            Triple(CH_INFO, "信息", NotificationManager.IMPORTANCE_LOW)
-        )
-        defs.forEach { (id, name, imp) ->
-            val ch = NotificationChannel(id, name, imp)
-            ch.setShowBadge(true)
-            nm.createNotificationChannel(ch)
-        }
-        // 静默渠道：仅用于换 id 重建通知以恢复 HyperOS 角标，不响铃不震动不弹横幅
-        val silent = NotificationChannel(CH_SILENT, "紧急（静默恢复）", NotificationManager.IMPORTANCE_DEFAULT)
-        silent.setSound(null, null)
-        silent.enableVibration(false)
-        silent.setShowBadge(true)
-        nm.createNotificationChannel(silent)
-    }
-
     private fun foregroundNotification(): android.app.Notification {
         val intent = Intent(this, MainActivity::class.java)
         val pi = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_IMMUTABLE)
@@ -532,6 +440,10 @@ class NotifyService : Service() {
         ws = null
         old?.cancel(); stopAlarm()
         reconnectHandler.removeCallbacksAndMessages(null)
+        try {
+            getSystemService(android.net.ConnectivityManager::class.java)
+                ?.unregisterNetworkCallback(netCallback)
+        } catch (_: Exception) {}
         super.onDestroy()
     }
 }

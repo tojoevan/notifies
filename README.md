@@ -97,6 +97,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | POST | `/api/ack` | 确认自己的事件：`{source,key,note}` |
 | POST | `/api/resolved` | 恢复自己的事件：`{source,key}` |
 | GET | `/api/events?state=active` | 自己的事件列表；带 `?since=<seq>` 返回该序号之后的全部变更（含已 ack/resolved），供断线补拉 |
+| GET | `/api/poll?since=<seq>` | 保底轮询：一次返回 `{seq, active, changes}`，供 App 后台断线兜底 |
 | GET | `/api/stats` | 自己的 `{badge, critical}` 角标统计 |
 | GET | `/api/apk` / `/download` | 最新 APK 信息 / 下载 |
 | WS | `/ws?since=<seq>` | 只推送自己的 new/update/escalate/ack/resolved/snapshot；带 `since` 重连时在 snapshot 后补发 `history`（断线期间错过的全部变更，含已结束） |
@@ -116,7 +117,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 ## 已知限制（第一版刻意不做）
 
 - 状态机简化为 `active → ack/resolved`，delivered/read 按设备记录留待后续
-- 移动端最后一公里用前台服务 + WebSocket 保活；进程被杀会断，靠前台服务 + 开机自启缓解；APNs/厂商通道留待后续
+- 移动端最后一公里用前台服务 + WebSocket 保活（25s 心跳 + 网络恢复即时重连）；进程被杀/WS 断开时由 WorkManager 每 15 分钟拉 `/api/poll` 兜底补通知、角标与小部件；APNs/厂商通道留待后续
 - 升级阶梯为秒级，正式版改分钟级（5/15/30）
 
 下一步：调研全部竞品后再评估扩容能力（见设计文档第 5、11 节）。
