@@ -16,6 +16,7 @@
   .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:44px}
   .brand{font-size:16px;font-weight:700;letter-spacing:.2px}
   .brand span{color:var(--mut);font-weight:400;font-size:12px;margin-left:6px}
+  .beta{display:inline-block;font-style:normal;font-size:11px;line-height:17px;padding:0 7px;border-radius:999px;background:#eaf0ff;color:#3e63dd;font-weight:600;margin-left:6px;vertical-align:1px}
   .hero{text-align:center;margin-bottom:40px}
   .hero h1{font-size:34px;line-height:1.2;margin:0 0 10px}
   .hero p{color:var(--mut);font-size:15px;margin:0 auto 26px;max-width:520px}
@@ -43,7 +44,7 @@
 <body>
 <div class="wrap">
   <div class="top">
-    <div class="brand">notifies<span>自托管告警通知</span></div>
+    <div class="brand">notifies<span>自托管告警通知</span><em class="beta">Beta</em></div>
     <a class="btn" href="/auth/login?next=/" style="padding:8px 14px;font-size:13px">登录</a>
   </div>
 
@@ -51,7 +52,7 @@
     <h1>把告警推到你手机上，<br>确认了才消停。</h1>
     <p>面向个人与小团队的自托管通知服务。事件实时推送到 Android 通知栏、桌面角标和小部件，未确认的紧急告警会持续响铃并阶梯升级。</p>
     <a class="btn" href="/auth/login?next=/" id="login-btn">使用 Study3D ID 登录</a>
-    <div class="tip">登录后进入测试面板，管理事件与个人推送令牌</div>
+    <div class="tip">Beta 阶段 · 使用 Study3D ID 登录后进入控制台，Android 客户端可在控制台内下载</div>
   </div>
 
   <div class="grid">

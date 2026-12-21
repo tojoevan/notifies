@@ -16,8 +16,11 @@ object Store {
     private const val K_HISTORY = "history"
     private const val K_SEQ = "last_seq"
 
+    /** Beta：默认连主站，首次安装无需手填服务器地址。 */
+    private const val DEFAULT_SERVER = "https://notifies.study3d.com"
+
     fun server(ctx: Context): String =
-        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_SERVER, "") ?: ""
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_SERVER, DEFAULT_SERVER) ?: DEFAULT_SERVER
 
     fun setServer(ctx: Context, url: String) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(K_SERVER, url).apply()

@@ -77,7 +77,7 @@ class MainActivity : Activity() {
             paint.isFakeBoldText = true
         }
         val sub = TextView(this).apply {
-            text = "X notifies U · 第一版 demo"
+            text = "自托管告警通知 · Beta"
             textSize = 13f
             setTextColor(cMuted)
             setPadding(pad, 2, pad, 12)
@@ -108,7 +108,7 @@ class MainActivity : Activity() {
             setTextColor(cMuted)
             setPadding(0, 24, 0, 0)
         }
-        val copyDebug = Button(this).apply { text = "一键复制 debug 信息" }
+        val copyDebug = Button(this).apply { text = "复制诊断信息" }
         pageService.addView(loginStatus)
         pageService.addView(loginBtn)
         pageService.addView(input)
@@ -128,7 +128,7 @@ class MainActivity : Activity() {
         val refresh = Button(this).apply { text = "检查更新" }
         val download = Button(this).apply { text = "后台下载并安装最新版" }
         val hint = TextView(this).apply {
-            text = "提示：手机与服务端需在同一网络。首次请允许通知权限。\n" +
+            text = "提示：首次使用请允许通知权限，并在系统设置中允许自启动与后台运行，避免收不到推送。\n" +
                    "小部件可拖拽调整宽高，最多显示 3 条待确认标题。\n" +
                    "桌面长按 → 小部件 → notifies 可添加小部件。"
             textSize = 12f
@@ -235,7 +235,7 @@ class MainActivity : Activity() {
         copyDebug.setOnClickListener {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             cm.setPrimaryClip(ClipData.newPlainText("notifies-debug", debugText()))
-            Toast.makeText(this, "已复制 debug 信息", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "已复制诊断信息", Toast.LENGTH_SHORT).show()
         }
         refresh.setOnClickListener { checkUpdate() }
         download.setOnClickListener { downloadUpdate() }
@@ -376,7 +376,12 @@ class MainActivity : Activity() {
                 "Study3D ID：已登录" + (if (u.isNotBlank()) "（$u）" else "")
             }
         }
-        status.text = if (s.isBlank()) "状态：未配置服务器" else debugText()
+        status.text = when {
+            s.isBlank() -> "状态：未配置服务器"
+            NotifyService.instance == null -> "服务未连接，打开 App 会自动启动；也可点「保存并启动服务」"
+            NotifyService.instance?.isWsConnected() == true -> "服务运行中，已实时连接"
+            else -> "服务运行中，连接中…"
+        }
     }
 
     private fun checkUpdate() {
@@ -426,7 +431,7 @@ class MainActivity : Activity() {
         ))
         if (items.isEmpty()) {
             pendingBox.addView(TextView(this).apply {
-                text = "（暂无待确认消息）"
+                text = "暂无待确认消息，有新告警会显示在这里"
                 textSize = 13f
                 setTextColor(cMuted)
                 setPadding(0, 24, 0, 0)

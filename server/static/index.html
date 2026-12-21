@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>notifies · 测试面板</title>
+<title>notifies · 控制台</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -14,6 +14,7 @@
     font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
   .wrap{max-width:860px;margin:0 auto;padding:28px 20px 60px}
   h1{font-size:20px;margin:0 0 4px}h1 small{color:var(--mut);font-weight:400;font-size:13px}
+  .beta{display:inline-block;font-style:normal;font-size:11px;line-height:17px;padding:0 7px;border-radius:999px;background:#eaf0ff;color:#3e63dd;font-weight:600;margin-left:6px;vertical-align:1px}
   .tag{color:var(--mut);font-size:12px;margin-bottom:22px}
   .stats{display:flex;gap:12px;margin-bottom:22px}
   .stat{flex:1;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
@@ -62,8 +63,8 @@
 </head>
 <body>
 <div class="wrap">
-  <h1>notifies <small>· 测试面板</small></h1>
-  <div class="tag">X notifies U · 第一版 demo · <span id="ws-state">连接中…</span> · <span id="who"></span> · <a href="/auth/logout" style="color:var(--mut)">退出登录</a></div>
+  <h1>notifies<em class="beta">Beta</em> <small>· 控制台</small></h1>
+  <div class="tag"><span id="ws-state">连接中…</span> · <span id="who"></span><span id="dl-wrap" style="display:none"> · <a href="/download" id="dl" style="color:var(--mut);font-weight:600">下载 Android 客户端</a></span> · <a href="/auth/logout" style="color:var(--mut)">退出登录</a></div>
 
   <div class="stats">
     <div class="stat"><b id="s-badge">0</b><span>角标（未确认 Critical + 未读 Warn）</span></div>
@@ -71,7 +72,7 @@
   </div>
 
   <div class="panel">
-    <h2>手动发送</h2>
+    <h2>发送通知</h2>
     <div class="row">
       <button class="critical" onclick="send('critical')">Critical</button>
       <button class="warn" onclick="send('warn')">Warn</button>
@@ -100,7 +101,7 @@
 
   <div class="panel">
     <h2>事件流 <span id="ev-count" class="pill">0</span></h2>
-    <div id="events"><div class="empty">暂无事件，点上面按钮发一条</div></div>
+    <div id="events"><div class="empty">暂无活跃事件</div></div>
   </div>
 </div>
 
@@ -119,7 +120,7 @@ let events = new Map();
 function render(){
   const list = [...events.values()].sort((a,b)=>b.created_at.localeCompare(a.created_at));
   $('ev-count').textContent = list.length;
-  if(!list.length){ $('events').innerHTML='<div class="empty">暂无事件，点上面按钮发一条</div>'; return; }
+  if(!list.length){ $('events').innerHTML='<div class="empty">暂无活跃事件</div>'; return; }
   $('events').innerHTML = list.map(e=>{
     const pill = `<span class="pill ${e.state}">${e.state}${e.escalate?' <span class="esc">↑'+e.escalate+'</span>':''}</span>`;
     const act = e.state==='active'
@@ -140,7 +141,7 @@ async function send(sev){
   const title = $('f-title').value.trim() || ({critical:'服务器离线：GXY_66',warn:'证书 7 天后到期：study3d.com',info:'备份完成'}[sev]);
   const key = $('f-key').value.trim() || (sev+'-'+Date.now());
   await api('/api/notify',{method:'POST',body:JSON.stringify({source:'test',key,severity:sev,title,
-    body:'测试面板手动触发',data:{}})});
+    body:'控制台手动触发',data:{}})});
   $('f-title').value=''; $('f-key').value='';
 }
 async function act(op,source,key){ await api('/api/'+op,{method:'POST',body:JSON.stringify({source,key})}); }
@@ -172,6 +173,12 @@ function copyPushToken(){
 
 async function init(){
   loadPush();
+  fetch('/api/apk').then(r=> r.ok? r.json(): null).then(a=>{
+    if(!a || !a.name) return;
+    const v = String(a.version||'').split('-')[0];
+    $('dl').textContent = '下载 Android 客户端' + (v? ' v'+v : '');
+    $('dl-wrap').style.display = 'inline';
+  });
   const list = await api('/api/events?state=active');
   list.forEach(upsert); await refreshStats(); render();
   const proto = location.protocol==='https:'?'wss':'ws';
