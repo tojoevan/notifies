@@ -1,22 +1,34 @@
-"""notifies 第一版 demo 服务端：分级 + key 去重 + 确认 + 未确认升级 + WebSocket 广播。"""
+"""notifies 服务端：分级 + key 去重 + 确认 + 未确认升级 + WebSocket 广播 + Study3D ID 鉴权。"""
 import asyncio
+import hashlib
 import json
 import os
+import secrets
 import sqlite3
 import threading
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from urllib.parse import urlencode
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
+
+import oidc
 
 DB_PATH = os.getenv("NOTIFIES_DB", os.path.join(os.path.dirname(__file__), "notifies.db"))
 APK_DIR = os.path.join(os.path.dirname(__file__), "apks")
 # demo 用秒级阶梯便于观察；正式版改分钟级
 ESCALATE_STEPS = [int(x) for x in os.getenv("NOTIFIES_ESCALATE_STEPS", "10,20,30").split(",")]
 TICK = float(os.getenv("NOTIFIES_TICK", "2"))
+SESSION_TTL = int(os.getenv("NOTIFIES_SESSION_DAYS", "30")) * 86400
+DEVICE_TTL = int(os.getenv("NOTIFIES_DEVICE_DAYS", "90")) * 86400
+STATE_TTL = 600
+APP_CODE_TTL = 120
+
+SID_COOKIE = "nt_session"
+STATE_COOKIE = "nt_oidc_state"
 
 SEVERITIES = {"critical", "warn", "info"}
 _lock = threading.Lock()
@@ -33,6 +45,18 @@ _conn.execute("""CREATE TABLE IF NOT EXISTS events (
 # 旧库迁移：缺列则补（SQLite ADD COLUMN 幂等保护）
 if "ack_note" not in {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}:
     _conn.execute("ALTER TABLE events ADD COLUMN ack_note TEXT")
+_conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
+    sid TEXT PRIMARY KEY, sub TEXT, username TEXT, name TEXT, email TEXT,
+    id_token TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
+_conn.execute("""CREATE TABLE IF NOT EXISTS oidc_states (
+    state TEXT PRIMARY KEY, nonce TEXT NOT NULL, verifier TEXT NOT NULL,
+    kind TEXT NOT NULL, next_url TEXT, created_at REAL NOT NULL)""")
+_conn.execute("""CREATE TABLE IF NOT EXISTS app_codes (
+    code_hash TEXT PRIMARY KEY, sub TEXT, username TEXT, name TEXT, email TEXT,
+    expires_at REAL NOT NULL)""")
+_conn.execute("""CREATE TABLE IF NOT EXISTS device_tokens (
+    token_hash TEXT PRIMARY KEY, sub TEXT, username TEXT, name TEXT, email TEXT,
+    created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
 _conn.commit()
 
 
@@ -117,8 +141,240 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="notifies", lifespan=lifespan)
 
 
+# ───────────────────────────── 鉴权（Study3D ID OIDC） ─────────────────────────────
+
+def _hash_token(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _user_row(r) -> dict:
+    return {
+        "sub": r["sub"] or "",
+        "username": r["username"] or "",
+        "name": r["name"] or "",
+        "email": r["email"] or "",
+    }
+
+
+def _resolve_user(cookies, authorization: str | None) -> dict | None:
+    """会话 Cookie、设备令牌（nt_）、或 auth 签发的 Bearer access token 三者任一有效即通过。"""
+    sid = cookies.get(SID_COOKIE)
+    if sid:
+        with _lock:
+            row = _conn.execute("SELECT * FROM sessions WHERE sid=?", (sid,)).fetchone()
+            if row and row["expires_at"] <= time.time():
+                _conn.execute("DELETE FROM sessions WHERE sid=?", (sid,))
+                _conn.commit()
+                row = None
+        if row:
+            return {**_user_row(row), "via": "session"}
+    auth = (authorization or "").strip()
+    if auth.lower().startswith("bearer "):
+        token = auth[7:].strip()
+        if token.startswith("nt_"):
+            with _lock:
+                row = _conn.execute(
+                    "SELECT * FROM device_tokens WHERE token_hash=?", (_hash_token(token),)).fetchone()
+            if row and row["expires_at"] > time.time():
+                return {**_user_row(row), "via": "device"}
+        elif token:
+            cfg = oidc.get_config()
+            claims = oidc.verify_access_token(cfg, token) if cfg.enabled else None
+            if claims:
+                service = claims.get("gty") == "client_credentials"
+                name = ("service:" + claims.get("client_id", "")) if service else claims.get("sub", "")
+                return {"sub": claims.get("sub", ""), "username": "", "name": name, "email": "",
+                        "via": "access"}
+    return None
+
+
+def require_user(request: Request) -> dict:
+    user = _resolve_user(request.cookies, request.headers.get("authorization"))
+    if not user:
+        raise HTTPException(status_code=401, detail="unauthorized")
+    return user
+
+
+def _auth_error(message: str, status: int = 400) -> HTMLResponse:
+    safe = message.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return HTMLResponse(
+        "<!doctype html><meta charset='utf-8'><title>notifies 登录</title>"
+        "<div style='font-family:system-ui;padding:40px;line-height:1.8'>"
+        f"<h3>登录未完成</h3><p>{safe}</p>"
+        "<p><a href='/auth/login'>重新使用 Study3D ID 登录</a></p></div>",
+        status_code=status)
+
+
+def _start_login(kind: str, next_url: str):
+    cfg = oidc.get_config()
+    if not cfg.enabled:
+        return _auth_error("服务端未配置 Study3D ID 登录", 503)
+    state, nonce, verifier, challenge = oidc.new_login_material()
+    redirect_uri = cfg.redirect_uri if kind == "web" else cfg.app_redirect_uri
+    ts = time.time()
+    with _lock:
+        _conn.execute("DELETE FROM oidc_states WHERE created_at < ?", (ts - STATE_TTL,))
+        _conn.execute(
+            "INSERT INTO oidc_states(state,nonce,verifier,kind,next_url,created_at) VALUES(?,?,?,?,?,?)",
+            (state, nonce, verifier, kind, next_url, ts))
+        _conn.commit()
+    resp = RedirectResponse(
+        oidc.build_authorize_url(cfg, redirect_uri, state, nonce, challenge), status_code=302)
+    resp.set_cookie(STATE_COOKIE, state, max_age=STATE_TTL, httponly=True,
+                    secure=cfg.cookie_secure, samesite="lax", path="/auth")
+    return resp
+
+
+def _consume_state(state: str, kind: str):
+    with _lock:
+        row = _conn.execute("SELECT * FROM oidc_states WHERE state=?", (state,)).fetchone()
+        if row:
+            _conn.execute("DELETE FROM oidc_states WHERE state=?", (state,))
+            _conn.commit()
+    if not row or row["kind"] != kind or time.time() - row["created_at"] > STATE_TTL:
+        return None
+    return row
+
+
+def _complete_callback(request: Request, kind: str, code: str, state: str, error: str):
+    """校验 state + 换码 + 验签 ID Token，返回 ((claims, id_token, next_url), None) 或错误响应。"""
+    cfg = oidc.get_config()
+    if not cfg.enabled:
+        return None, _auth_error("服务端未配置 Study3D ID 登录", 503)
+    if error:
+        return None, _auth_error("登录未完成或已拒绝：" + error)
+    cookie_state = request.cookies.get(STATE_COOKIE) or ""
+    if not code or not state or state != cookie_state:
+        return None, _auth_error("登录状态校验失败，请重试")
+    row = _consume_state(state, kind)
+    if not row:
+        return None, _auth_error("登录状态已过期，请重试")
+    redirect_uri = cfg.redirect_uri if kind == "web" else cfg.app_redirect_uri
+    try:
+        tokens = oidc.exchange_code(cfg, code, row["verifier"], redirect_uri)
+        claims = oidc.verify_id_token(cfg, tokens["id_token"], row["nonce"])
+    except oidc.OidcError as exc:
+        return None, _auth_error("登录校验失败：" + exc.message, 502)
+    return (claims, tokens.get("id_token", ""), row["next_url"] or "/"), None
+
+
+@app.get("/auth/login")
+def auth_login(next: str = "/"):
+    safe = next if next.startswith("/") and not next.startswith("//") else "/"
+    return _start_login("web", safe)
+
+
+@app.get("/auth/callback")
+def auth_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    result, err = _complete_callback(request, "web", code, state, error)
+    if err:
+        return err
+    claims, id_token, nxt = result
+    cfg = oidc.get_config()
+    sid = secrets.token_urlsafe(32)
+    ts = time.time()
+    with _lock:
+        _conn.execute("DELETE FROM sessions WHERE expires_at < ?", (ts,))
+        _conn.execute(
+            "INSERT INTO sessions(sid,sub,username,name,email,id_token,created_at,expires_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (sid, claims.get("sub", ""), claims.get("preferred_username") or "",
+             claims.get("name") or "", claims.get("email") or "", id_token, ts, ts + SESSION_TTL))
+        _conn.commit()
+    resp = RedirectResponse(nxt, status_code=302)
+    resp.delete_cookie(STATE_COOKIE, path="/auth")
+    resp.set_cookie(SID_COOKIE, sid, max_age=SESSION_TTL, httponly=True,
+                    secure=cfg.cookie_secure, samesite="lax", path="/")
+    return resp
+
+
+@app.get("/auth/app-login")
+def auth_app_login():
+    return _start_login("app", "")
+
+
+@app.get("/auth/app-callback")
+def auth_app_callback(request: Request, code: str = "", state: str = "", error: str = ""):
+    result, err = _complete_callback(request, "app", code, state, error)
+    if err:
+        return err
+    claims, _, _ = result
+    app_code = secrets.token_urlsafe(32)
+    ts = time.time()
+    with _lock:
+        _conn.execute("DELETE FROM app_codes WHERE expires_at < ?", (ts,))
+        _conn.execute(
+            "INSERT INTO app_codes(code_hash,sub,username,name,email,expires_at) VALUES(?,?,?,?,?,?)",
+            (_hash_token(app_code), claims.get("sub", ""), claims.get("preferred_username") or "",
+             claims.get("name") or "", claims.get("email") or "", ts + APP_CODE_TTL))
+        _conn.commit()
+    resp = RedirectResponse(
+        "notifies://auth/callback?" + urlencode({"code": app_code}), status_code=302)
+    resp.delete_cookie(STATE_COOKIE, path="/auth")
+    return resp
+
+
+@app.post("/api/auth/device")
+async def auth_device(body: dict):
+    """App 用一次性 code 换取长期设备令牌。"""
+    code = str(body.get("code") or "").strip()
+    if not code:
+        raise HTTPException(status_code=400, detail="missing code")
+    h = _hash_token(code)
+    ts = time.time()
+    with _lock:
+        row = _conn.execute("SELECT * FROM app_codes WHERE code_hash=?", (h,)).fetchone()
+        if row:
+            _conn.execute("DELETE FROM app_codes WHERE code_hash=?", (h,))
+        if row and row["expires_at"] >= ts:
+            token = "nt_" + secrets.token_urlsafe(36)
+            _conn.execute(
+                "INSERT INTO device_tokens(token_hash,sub,username,name,email,created_at,expires_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (_hash_token(token), row["sub"], row["username"], row["name"], row["email"],
+                 ts, ts + DEVICE_TTL))
+            _conn.execute("DELETE FROM device_tokens WHERE expires_at < ?", (ts,))
+        else:
+            token = None
+        _conn.commit()
+    if not token:
+        raise HTTPException(status_code=400, detail="invalid or expired code")
+    return {"token": token, "expires_at": ts + DEVICE_TTL,
+            "user": {"sub": row["sub"], "username": row["username"], "name": row["name"],
+                     "email": row["email"]}}
+
+
+@app.get("/auth/logout")
+def auth_logout(request: Request):
+    sid = request.cookies.get(SID_COOKIE)
+    id_token = ""
+    if sid:
+        with _lock:
+            row = _conn.execute("SELECT id_token FROM sessions WHERE sid=?", (sid,)).fetchone()
+            _conn.execute("DELETE FROM sessions WHERE sid=?", (sid,))
+            _conn.commit()
+        if row:
+            id_token = row["id_token"] or ""
+    cfg = oidc.get_config()
+    if cfg.enabled and id_token:
+        target = f"{cfg.logout_endpoint}?{urlencode({'id_token_hint': id_token, 'post_logout_redirect_uri': cfg.post_logout_uri})}"
+    else:
+        target = "/auth/login"
+    resp = RedirectResponse(target, status_code=302)
+    resp.delete_cookie(SID_COOKIE, path="/")
+    return resp
+
+
+@app.get("/api/me")
+async def me(user: dict = Depends(require_user)):
+    return user
+
+
+# ───────────────────────────── 业务 API ─────────────────────────────
+
+
 @app.post("/api/notify")
-async def notify(n: NotifyIn):
+async def notify(n: NotifyIn, user: dict = Depends(require_user)):
     if n.severity not in SEVERITIES:
         return JSONResponse({"error": "bad severity"}, status_code=400)
     ts = now()
@@ -145,7 +401,7 @@ async def notify(n: NotifyIn):
 
 
 @app.post("/api/ack")
-async def ack(body: dict):
+async def ack(body: dict, user: dict = Depends(require_user)):
     source, key = body.get("source", "test"), body.get("key")
     note = (body.get("note") or "").strip()
     ts = now()
@@ -163,7 +419,7 @@ async def ack(body: dict):
 
 
 @app.post("/api/resolved")
-async def resolved(body: dict):
+async def resolved(body: dict, user: dict = Depends(require_user)):
     source, key = body.get("source", "test"), body.get("key")
     ts = now()
     with _lock:
@@ -180,7 +436,7 @@ async def resolved(body: dict):
 
 
 @app.get("/api/events")
-async def events(state: str | None = None):
+async def events(state: str | None = None, user: dict = Depends(require_user)):
     with _lock:
         if state:
             rows = _conn.execute("SELECT * FROM events WHERE state=? ORDER BY created_at DESC", (state,)).fetchall()
@@ -190,7 +446,7 @@ async def events(state: str | None = None):
 
 
 @app.get("/api/stats")
-async def stats():
+async def stats(user: dict = Depends(require_user)):
     with _lock:
         badge = _conn.execute(
             "SELECT COUNT(*) AS n FROM events WHERE state='active' AND severity IN ('critical','warn')").fetchone()["n"]
@@ -200,7 +456,10 @@ async def stats():
 
 
 @app.websocket("/ws")
-async def ws(ws: WebSocket):
+async def ws_endpoint(ws: WebSocket):
+    if not _resolve_user(ws.cookies, ws.headers.get("authorization")):
+        await ws.close(code=4401)
+        return
     await hub.connect(ws)
     try:
         with _lock:
@@ -213,7 +472,7 @@ async def ws(ws: WebSocket):
 
 
 @app.get("/api/apk")
-async def apk_info():
+async def apk_info(user: dict = Depends(require_user)):
     """返回托管 APK 的文件名与版本（供 App 显示/下载）。"""
     if not os.path.isdir(APK_DIR):
         return {"name": None, "version": None}
@@ -226,7 +485,7 @@ async def apk_info():
 
 
 @app.get("/download")
-async def download():
+async def download(user: dict = Depends(require_user)):
     if not os.path.isdir(APK_DIR):
         return JSONResponse({"error": "no apk"}, status_code=404)
     files = [f for f in os.listdir(APK_DIR) if f.endswith(".apk")]
@@ -238,8 +497,7 @@ async def download():
 
 
 @app.get("/")
-async def index():
+async def index(request: Request):
+    if not _resolve_user(request.cookies, request.headers.get("authorization")):
+        return RedirectResponse("/auth/login?next=/", status_code=302)
     return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
-
-
-app.mount("/static", StaticFiles(directory=os.path.join(os.path.dirname(__file__), "static")), name="static")

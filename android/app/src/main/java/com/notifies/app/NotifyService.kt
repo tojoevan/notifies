@@ -136,14 +136,17 @@ class NotifyService : Service() {
         old?.cancel()
         val server = Store.server(this)
         if (server.isBlank()) { Log.w(TAG, "server 未配置，跳过连接"); return }
+        val token = Store.token(this)
+        if (token.isBlank()) { Log.w(TAG, "未登录，跳过连接"); return }
         val wsUrl = server.replace("http://", "ws://").replace("https://", "wss://")
             .trimEnd('/') + "/ws"
         client = OkHttpClient.Builder().build()
-        val req = Request.Builder().url(wsUrl).build()
+        val req = Request.Builder().url(wsUrl).header("Authorization", "Bearer $token").build()
         ws = client!!.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
                 if (webSocket !== ws) return
                 Log.i(TAG, "WS connected"); reconnect = 0
+                getSystemService(NotificationManager::class.java).cancel(2)
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (webSocket !== ws) return
@@ -151,6 +154,7 @@ class NotifyService : Service() {
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
                 if (webSocket !== ws) return
+                if (response?.code == 401 || response?.code == 403) { onAuthExpired(); return }
                 Log.w(TAG, "WS failure: ${t.message}"); scheduleReconnect()
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -158,6 +162,26 @@ class NotifyService : Service() {
                 scheduleReconnect()
             }
         })
+    }
+
+    /** 服务端拒绝令牌：停止重连、清本地登录态，并提示重新登录。 */
+    private fun onAuthExpired() {
+        Log.w(TAG, "WS auth rejected")
+        ws = null
+        reconnectHandler.removeCallbacksAndMessages(null)
+        if (Store.token(this).isBlank()) return
+        Store.clearAuth(this)
+        val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val pi = PendingIntent.getActivity(this, 2, intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val b = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            android.app.Notification.Builder(this, CH_INFO)
+        else android.app.Notification.Builder(this)
+        val n = b.setSmallIcon(R.drawable.ic_launcher)
+            .setContentTitle("notifies 登录已过期")
+            .setContentText("点击打开 App 重新使用 Study3D ID 登录")
+            .setContentIntent(pi).setAutoCancel(true).build()
+        getSystemService(NotificationManager::class.java).notify(2, n)
     }
 
     private fun scheduleReconnect() {
@@ -322,7 +346,8 @@ class NotifyService : Service() {
 
     private fun ack(key: String, note: String = "") {
         val server = Store.server(this).trimEnd('/')
-        if (server.isBlank()) return
+        val token = Store.token(this)
+        if (server.isBlank() || token.isBlank()) return
         val body = JSONObject().apply {
             put("source", active[key]?.optString("source") ?: "test")
             put("key", key)
@@ -331,6 +356,7 @@ class NotifyService : Service() {
         Thread {
             try {
                 val req = okhttp3.Request.Builder().url("$server/api/ack")
+                    .header("Authorization", "Bearer $token")
                     .post(body.toRequestBody("application/json".toMediaType())).build()
                 OkHttpClient().newCall(req).execute().close()
             } catch (e: Exception) { Log.w(TAG, "ack failed: ${e.message}") }

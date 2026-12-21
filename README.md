@@ -37,7 +37,7 @@ cd android
 # release 沿用 debug 证书签名，可直接覆盖旧版安装
 ```
 
-手机安装后，在 App 里填服务端地址（局域网 `http://192.168.1.10:8000`，或公网 `https://notifies.study3d.com`），点「保存并启动服务」，允许通知权限。桌面长按添加 notifies 小部件。
+手机安装后，在 App 里填服务端地址（局域网 `http://192.168.1.10:8000`，或公网 `https://notifies.study3d.com`），点「使用 Study3D ID 登录」（跳系统浏览器登录后自动返回 App，换取设备令牌并自动启动服务），允许通知权限。桌面长按添加 notifies 小部件。
 
 ### 3. 验证闭环
 
@@ -48,18 +48,49 @@ cd android
 
 ## 接口
 
+所有接口都需要认证（**Study3D ID** `https://auth.study3d.com` OIDC）。三种凭证任一有效即可：
+
+- **浏览器会话 Cookie**：打开 `https://notifies.study3d.com/` 会自动跳转 Study3D ID 登录，任何 Study3D ID 用户均可登录；测试面板同源携带。
+- **App 设备令牌**：App 内点登录走系统浏览器 OIDC，回调 `notifies://auth/callback` 后换取 `nt_...` 令牌，后续 WS/ack/下载带 `Authorization: Bearer <token>`。
+- **服务间调用（脚本/workbench）**：用 auth 的 `client_credentials` 换 access token：
+
+```bash
+TOKEN=$(curl -s -X POST https://auth.study3d.com/oauth/token \
+  -u "$OIDC_CLIENT_ID:$OIDC_CLIENT_SECRET" \
+  -d grant_type=client_credentials -d scope=openid | jq -r .access_token)
+
+curl -s -X POST https://notifies.study3d.com/api/notify \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"source":"workbench","key":"gxy66-offline","severity":"critical","title":"GXY_66 离线"}'
+```
+
+接口（全部需鉴权，未登录 401 / WS 握手 403）：
+
 | 方法 | 路径 | 说明 |
 |---|---|---|
+| GET | `/api/me` | 当前登录用户 |
+| GET | `/auth/login` `/auth/logout` | 浏览器登录 / 退出（RP 注销） |
 | POST | `/api/notify` | 发送事件：`source,key,severity,title,body,data`；同 `source+key` 更新不新建 |
-| POST | `/api/ack` | 确认：`{source,key}` |
+| POST | `/api/ack` | 确认：`{source,key,note}` |
 | POST | `/api/resolved` | 恢复：`{source,key}` |
 | GET | `/api/events?state=active` | 事件列表 |
 | GET | `/api/stats` | `{badge, critical}` 角标统计 |
+| GET | `/api/apk` / `/download` | 最新 APK 信息 / 下载 |
 | WS | `/ws` | 实时推送 new/update/escalate/ack/resolved/snapshot |
+
+### 服务端环境变量
+
+| 变量 | 说明 |
+|---|---|
+| `NOTIFIES_PUBLIC_URL` | 对外地址，默认 `https://notifies.study3d.com`（拼回调地址用） |
+| `OIDC_ISSUER` | `https://auth.study3d.com` |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | auth 后台为 notifies 创建的应用凭证 |
+| `NOTIFIES_SESSION_DAYS` / `NOTIFIES_DEVICE_DAYS` | 浏览器会话 / App 设备令牌有效期（默认 30 / 90 天） |
+
+缺失 OIDC 配置时服务端拒绝所有请求（fail closed）。App 登录过期后会收到「notifies 登录已过期」提示，重新登录即可。
 
 ## 已知限制（第一版刻意不做）
 
-- 无鉴权（单机自用 demo）
 - 状态机简化为 `active → ack/resolved`，delivered/read 按设备记录留待后续
 - 移动端最后一公里用前台服务 + WebSocket 保活；进程被杀会断，靠前台服务 + 开机自启缓解；APNs/厂商通道留待后续
 - 升级阶梯为秒级，正式版改分钟级（5/15/30）

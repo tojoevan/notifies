@@ -90,6 +90,8 @@ object Updater {
                 val dest = File(ctx.cacheDir, "notifies-update.apk")
                 val conn = URL(url).openConnection() as HttpURLConnection
                 conn.instanceFollowRedirects = true
+                val token = Store.token(ctx)
+                if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
                 conn.connectTimeout = 15000
                 conn.readTimeout = 60000
                 conn.inputStream.use { inp -> dest.outputStream().use { out -> inp.copyTo(out) } }

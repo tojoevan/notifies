@@ -28,6 +28,7 @@ import org.json.JSONObject
 class MainActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var status: TextView
+    private lateinit var loginStatus: TextView
     private lateinit var updateView: TextView
     private lateinit var pendingBox: LinearLayout
     private lateinit var pagePending: LinearLayout
@@ -96,12 +97,20 @@ class MainActivity : Activity() {
         }
         val save = Button(this).apply { text = "保存并启动服务" }
         val stop = Button(this).apply { text = "停止服务" }
+        loginStatus = TextView(this).apply {
+            textSize = 13f
+            setTextColor(cTitle)
+            setPadding(0, dp(12), 0, 0)
+        }
+        val loginBtn = Button(this).apply { text = "使用 Study3D ID 登录" }
         status = TextView(this).apply {
             textSize = 12f
             setTextColor(cMuted)
             setPadding(0, 24, 0, 0)
         }
         val copyDebug = Button(this).apply { text = "一键复制 debug 信息" }
+        pageService.addView(loginStatus)
+        pageService.addView(loginBtn)
         pageService.addView(input)
         pageService.addView(save)
         pageService.addView(stop)
@@ -202,16 +211,21 @@ class MainActivity : Activity() {
 
         // ---------- 事件 ----------
         save.setOnClickListener {
-            val url = input.text.toString().trim().trimEnd('/')
-            if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                Toast.makeText(this, "地址需以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
+            if (!saveServerInput()) return@setOnClickListener
+            requestNotificationPermission()
+            if (!Auth.isLoggedIn(this)) {
+                Toast.makeText(this, "请先使用 Study3D ID 登录", Toast.LENGTH_SHORT).show()
+                Auth.openLogin(this)
                 return@setOnClickListener
             }
-            Store.setServer(this, url)
-            requestNotificationPermission()
             NotifyService.start(this)
             Toast.makeText(this, "服务已启动", Toast.LENGTH_SHORT).show()
             refreshStatus()
+        }
+        loginBtn.setOnClickListener {
+            if (!saveServerInput()) return@setOnClickListener
+            requestNotificationPermission()
+            Auth.openLogin(this)
         }
         stop.setOnClickListener {
             stopService(Intent(this, NotifyService::class.java))
@@ -230,6 +244,53 @@ class MainActivity : Activity() {
         refreshStatus()
         checkUpdate()
         renderPending()
+        handleAuthIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleAuthIntent(intent)
+    }
+
+    /** 接收系统浏览器登录完成后的 notifies://auth/callback?code=... 深度链接。 */
+    private fun handleAuthIntent(i: Intent?): Boolean {
+        val data = i?.data ?: return false
+        if (data.scheme != "notifies" || data.host != "auth") return false
+        i.data = null // 防止配置变更/重建时重复消费
+        val code = data.getQueryParameter("code")
+        if (code.isNullOrBlank()) {
+            Toast.makeText(this, "登录回调缺少 code", Toast.LENGTH_SHORT).show()
+            return true
+        }
+        if (Store.server(this).isBlank()) {
+            Toast.makeText(this, "请先填写并保存服务器地址", Toast.LENGTH_SHORT).show()
+            return true
+        }
+        Toast.makeText(this, "正在完成 Study3D ID 登录…", Toast.LENGTH_SHORT).show()
+        Auth.exchangeCode(this, code) { ok, msg ->
+            if (ok) {
+                Toast.makeText(this, "登录成功", Toast.LENGTH_SHORT).show()
+                NotifyService.start(this)
+                refreshStatus()
+                renderPending()
+            } else {
+                Toast.makeText(this, "登录失败：$msg", Toast.LENGTH_SHORT).show()
+            }
+        }
+        return true
+    }
+
+    /** 校验并保存服务器地址；地址变更时清除旧登录态。 */
+    private fun saveServerInput(): Boolean {
+        val url = input.text.toString().trim().trimEnd('/')
+        if (!url.startsWith("http://") && !url.startsWith("https://")) {
+            Toast.makeText(this, "地址需以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
+            return false
+        }
+        if (url != Store.server(this)) Store.clearAuth(this)
+        Store.setServer(this, url)
+        return true
     }
 
     private fun switchTab(i: Int) {
@@ -251,9 +312,20 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        ensureServiceRunning()
         NotifyService.instance?.markViewed() // 用户已打开 App 看到消息，停止响铃（仍需填说明确认）
         refreshStatus()
         renderPending()
+        val hadToken = Auth.isLoggedIn(this)
+        if (hadToken && Store.server(this).isNotBlank()) {
+            Auth.checkMe(this) { ok, _ ->
+                if (!ok && hadToken) {
+                    if (NotifyService.instance != null) stopService(Intent(this, NotifyService::class.java))
+                    Toast.makeText(this, "登录已过期，请重新登录", Toast.LENGTH_SHORT).show()
+                }
+                refreshStatus()
+            }
+        }
     }
 
     override fun onStop() {
@@ -284,6 +356,7 @@ class MainActivity : Activity() {
             appendLine("== notifies debug ==")
             appendLine("version=${Updater.currentVersion(this@MainActivity)}")
             appendLine("server=${Store.server(this@MainActivity)}")
+            appendLine("loggedIn=${Auth.isLoggedIn(this@MainActivity)} user=${Store.userName(this@MainActivity)}")
             appendLine("criticalCount=${Store.criticalCount(this@MainActivity)}")
             appendLine("events(${ev.length()})=$ev")
             appendLine("received=${Store.received(this@MainActivity)}")
@@ -294,6 +367,14 @@ class MainActivity : Activity() {
 
     private fun refreshStatus() {
         val s = Store.server(this)
+        loginStatus.text = when {
+            s.isBlank() -> "Study3D ID：未配置服务器"
+            !Auth.isLoggedIn(this) -> "Study3D ID：未登录（先保存地址，再点下方按钮登录）"
+            else -> {
+                val u = Store.userName(this)
+                "Study3D ID：已登录" + (if (u.isNotBlank()) "（$u）" else "")
+            }
+        }
         status.text = if (s.isBlank()) "状态：未配置服务器" else debugText()
     }
 
@@ -437,6 +518,12 @@ class MainActivity : Activity() {
         renderPending()
         refreshStatus()
         Toast.makeText(this, "已应答", Toast.LENGTH_SHORT).show()
+    }
+
+    /** 已配置服务器且已登录、服务未运行时自动拉起，免去每次打开 App 手动点“保存并启动服务”。 */
+    private fun ensureServiceRunning() {
+        if (Store.server(this).isBlank() || !Auth.isLoggedIn(this)) return
+        if (NotifyService.instance == null) NotifyService.start(this)
     }
 
     private fun requestNotificationPermission() {

@@ -38,7 +38,7 @@
 <body>
 <div class="wrap">
   <h1>notifies <small>· 测试面板</small></h1>
-  <div class="tag">X notifies U · 第一版 demo · <span id="ws-state">连接中…</span></div>
+  <div class="tag">X notifies U · 第一版 demo · <span id="ws-state">连接中…</span> · <span id="who"></span> · <a href="/auth/logout" style="color:var(--mut)">退出登录</a></div>
 
   <div class="stats">
     <div class="stat"><b id="s-badge">0</b><span>角标（未确认 Critical + 未读 Warn）</span></div>
@@ -66,7 +66,14 @@
 
 <script>
 const $ = id => document.getElementById(id);
-const api = async (path, opts={}) => (await fetch(path, {headers:{'Content-Type':'application/json'},...opts})).json();
+const api = async (path, opts={}) => {
+  const r = await fetch(path, {headers:{'Content-Type':'application/json'},...opts});
+  if (r.status === 401) { location.href = '/auth/login'; return {}; }
+  return r.json();
+};
+fetch('/api/me').then(r => r.status === 401 ? null : r.json()).then(u => {
+  if (u) $('who').textContent = u.name || u.username || u.email || u.sub || '';
+});
 let events = new Map();
 
 function render(){

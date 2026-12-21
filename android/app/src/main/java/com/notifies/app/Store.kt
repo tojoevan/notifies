@@ -11,6 +11,8 @@ object Store {
     private const val K_RECV = "recv"
     private const val K_ALARM = "alarm"
     private const val K_SALT = "id_salt"
+    private const val K_TOKEN = "device_token"
+    private const val K_USER = "user_name"
 
     fun server(ctx: Context): String =
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_SERVER, "") ?: ""
@@ -49,6 +51,27 @@ object Store {
 
     fun setBadge(ctx: Context, n: Int) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putInt(K_BADGE, n).apply()
+    }
+
+    /** Study3D ID 登录后换取的长效设备令牌（Bearer）。 */
+    fun token(ctx: Context): String =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_TOKEN, "") ?: ""
+
+    fun userName(ctx: Context): String =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_USER, "") ?: ""
+
+    fun setAuth(ctx: Context, token: String, userName: String) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putString(K_TOKEN, token).putString(K_USER, userName).apply()
+    }
+
+    fun setUserName(ctx: Context, userName: String) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(K_USER, userName).apply()
+    }
+
+    fun clearAuth(ctx: Context) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .remove(K_TOKEN).remove(K_USER).apply()
     }
 
     /** 通知 id 偏移：换一个 id 等于发出一条“新通知”，用于让 HyperOS 重新计入未读角标。 */
