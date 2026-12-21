@@ -419,6 +419,7 @@ class MainActivity : Activity() {
         else startService(i)
 
         // 本地即时移除（服务端广播回来后 reconcile 会再统一一次，幂等）
+        NotifyService.instance?.localAck(key) // 立即取消通知并刷新角标/小部件，不等服务端广播
         val arr = try { JSONArray(Store.events(this)) } catch (_: Exception) { JSONArray() }
         val keep = JSONArray()
         var critical = 0

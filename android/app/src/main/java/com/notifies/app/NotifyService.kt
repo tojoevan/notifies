@@ -72,6 +72,13 @@ class NotifyService : Service() {
         stopAlarm()
     }
 
+    /** App 内确认后立即本地移除并取消通知，不依赖服务端 ack 帧回来，避免角标残留。 */
+    fun localAck(key: String) {
+        active.remove(key)
+        getSystemService(NotificationManager::class.java).cancel(notifId(key))
+        reconcile()
+    }
+
     /**
      * HyperOS 打开 App 会把该应用通知标为已读并清掉桌面角标；同 id 重新 notify 无法恢复。
      * 这里换一批新通知 id 静默重建 active 通知（等价于“新未读通知”），让桌面角标回到未确认数。
@@ -209,6 +216,7 @@ class NotifyService : Service() {
         }
         Store.setEvents(this, arr.toString())
         Store.setBadge(this, critical)
+        pruneStaleNotifications()
         Badge.setHyperOs(this, critical)
         // Critical 响铃控制：有未确认 critical 且用户未查看过才响
         if (critical > 0 && !muted) startAlarm() else stopAlarm()
@@ -217,6 +225,16 @@ class NotifyService : Service() {
         val awm = AppWidgetManager.getInstance(this)
         val ids = awm.getAppWidgetIds(ComponentName(this, NotifiesWidget::class.java))
         for (id in ids) NotifiesWidget.refreshOne(this, awm, id)
+    }
+
+    /** 取消当前 active 之外的通知（换 id 偏移/历史残留），保证通知栏与角标和待确认集合一致。 */
+    private fun pruneStaleNotifications() {
+        val nm = getSystemService(NotificationManager::class.java)
+        val keep = active.keys.map { notifId(it) }.toSet()
+        for (n in nm.activeNotifications) {
+            if (n.id == 1) continue // 前台常驻通知
+            if (n.id !in keep) nm.cancel(n.id)
+        }
     }
 
     private fun showEventNotification(e: JSONObject, silent: Boolean = false) {
