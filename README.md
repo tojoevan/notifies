@@ -40,6 +40,12 @@ cd android
 
 手机安装后，在 App 里填服务端地址（局域网 `http://192.168.1.10:8000`，或公网 `https://notifies.study3d.com`），点「使用 Study3D ID 登录」（跳系统浏览器登录后自动返回 App，换取设备令牌并自动启动服务），允许通知权限。桌面长按添加 notifies 小部件。
 
+### 3. 版本规则（Beta 阶段）
+
+- `0.4.N`：N 为当前 0.4 周期的第几天（第 1 天 = 0.4.1）；满 31 天或功能里程碑升 `0.5.0`，N 归 1 重新计天
+- 同一天发多版：第三位不变，用 `versionName` 时间戳后缀区分（如 `0.4.2-beta-202612231030`），更新检测按 beta 时间戳比较
+- `versionCode` 用日期时间递增（如 2026122201），保证覆盖安装
+
 ### 3. 验证闭环
 
 1. 面板发一条 **Critical** → 手机弹出常驻通知 + 循环响铃，小部件角标变 1
@@ -54,7 +60,7 @@ cd android
 
 - **浏览器会话 Cookie**：访问 `https://notifies.study3d.com/` 未登录时显示介绍首页，点「登录」跳转 Study3D ID，登录后进入测试面板；任何 Study3D ID 用户均可登录，面板里可生成「我的推送令牌」。
 - **App 设备令牌**：App 内点登录走系统浏览器 OIDC，回调 `notifies://auth/callback` 后换取 `nt_...` 令牌，后续 WS/ack/下载带 `Authorization: Bearer <token>`；App 登录哪个账号就只收哪个账号的事件。
-- **个人推送令牌（推荐给脚本/workbench）**：面板「我的推送令牌」生成 `npt_...`，重置即旧令牌失效；用它推送的事件自动归属当前用户：
+- **个人推送令牌（推荐给脚本/workbench）**：面板「我的推送令牌」按名称管理（如 `work`），可建多个、单独「重置」或「删除」，重置指定令牌仅使该令牌旧值失效、不影响其他令牌；明文只在生成/重置时显示一次。用它推送的事件自动归属当前用户：
 
 ```bash
 curl -s -X POST https://notifies.study3d.com/api/notify \
@@ -94,7 +100,9 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 |---|---|---|
 | GET | `/api/me` | 当前登录用户（含 `via`: session/device/push/access，`service`） |
 | GET | `/auth/login` `/auth/logout` | 浏览器登录 / 退出（RP 注销） |
-| GET/POST/DELETE | `/api/push-token` | 查看推送令牌状态 / 生成或重置 / 撤销 |
+| GET/POST | `/api/push-token` | 查看自己的推送令牌列表（id/名称/生成/最近使用） / 新建命名令牌（`{name}`，明文仅返回一次，最多 10 个） |
+| POST | `/api/push-token/{id}/reset` | 重置指定令牌：旧值立即失效，沿用名称返回新令牌（明文仅返回一次） |
+| DELETE | `/api/push-token/{id}` | 删除指定令牌（立即失效）；`DELETE /api/push-token` 仍可撤销自己全部令牌 |
 | POST | `/api/notify` | 发送事件：`source,key,severity,title,body,data`，可选 `click_url`（点击通知打开链接）与 `actions`（动作按钮，最多 3 项，App 显示前 2 项 + 确认）；服务令牌另需 `owner`；同用户同 `source+key` 更新不新建 |
 | POST | `/api/ack` | 确认自己的事件：`{source,key,note}` |
 | POST | `/api/resolved` | 恢复自己的事件：`{source,key}` |
