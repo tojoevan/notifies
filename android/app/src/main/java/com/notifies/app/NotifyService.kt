@@ -53,6 +53,7 @@ class NotifyService : Service() {
     private val active = LinkedHashMap<String, JSONObject>() // key -> event
     private var reconnect = 0
     private var muted = false // 用户已打开 App 看过消息：同一批未确认消息不再响铃，新消息到来后恢复
+    private var refreshedOnce = false // 进程启动后首次快照强制刷新一次通知，确保升级后角标状态正确
     private val reconnectHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
@@ -70,11 +71,11 @@ class NotifyService : Service() {
     }
 
     /** 通知栏里缺失的未确认事件补发通知，保证图标角标只在确认后才撤销。 */
-    private fun restoreMissing() {
+    private fun restoreMissing(force: Boolean = false) {
         val nm = getSystemService(NotificationManager::class.java)
         val shown = nm.activeNotifications.map { it.id }.toSet()
         for (e in active.values) {
-            if (e.getString("key").hashCode() in shown) continue
+            if (!force && e.getString("key").hashCode() in shown) continue
             try { showEventNotification(e) } catch (ex: Exception) { Log.e(TAG, "restore failed", ex) }
         }
     }
@@ -153,7 +154,8 @@ class NotifyService : Service() {
                     }
                     // 重连/重启后重建未确认事件的通知，否则角标与通知栏会缺失；
                     // 通知栏里已有的不重复发（否则每次重连/快照都会再弹一次横幅）
-                    restoreMissing()
+                    restoreMissing(force = !refreshedOnce)
+                    refreshedOnce = true
                     reconcile()
                 }
                 "new", "update", "escalate" -> {
@@ -239,7 +241,7 @@ class NotifyService : Service() {
             .setContentText(body)
             .setNumber(badge)
             .setBadgeIconType(android.app.Notification.BADGE_ICON_SMALL)
-            .setOngoing(sev == "critical") // 紧急通知不可划掉，确认后才撤销（角标同理）
+            .setOngoing(false) // HyperOS 下 ongoing 通知不计入桌面角标，必须保持 false
             .setOnlyAlertOnce(true) // 同一条消息更新/重建只响一次，不再反复弹横幅
             .setAutoCancel(sev != "critical")
             .setDeleteIntent(delPi)
