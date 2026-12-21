@@ -67,7 +67,17 @@ class NotifyService : Service() {
     fun markViewed() {
         muted = true
         stopAlarm()
-        restoreMissing()
+        refreshBadge()
+    }
+
+    /**
+     * HyperOS 打开 App 会清掉桌面角标数字；通知仍在但角标不会自己回来。
+     * 退出前台/浏览消息时静默重建通知并重发角标广播，把未确认数写回桌面。
+     */
+    fun refreshBadge() {
+        if (active.isEmpty()) return
+        restoreMissing(force = true)
+        Badge.setHyperOs(this, Store.criticalCount(this))
     }
 
     /** 通知栏里缺失的未确认事件补发通知，保证图标角标只在确认后才撤销。 */

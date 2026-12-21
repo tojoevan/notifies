@@ -256,6 +256,12 @@ class MainActivity : Activity() {
         renderPending()
     }
 
+    override fun onStop() {
+        super.onStop()
+        // HyperOS 打开 App 会清桌面角标；退回桌面/后台时把未确认数写回
+        NotifyService.instance?.refreshBadge()
+    }
+
     /** 消息 tab 徽标：待确认事件总数。 */
     private fun updateTabBadge() {
         if (!::tabUis.isInitialized) return
