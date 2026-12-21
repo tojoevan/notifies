@@ -71,6 +71,7 @@ class NotifyService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun connect() {
+        ws?.cancel() // 重复点“启动服务”时先断开旧连接，避免多条 WebSocket 并存
         val server = Store.server(this)
         if (server.isBlank()) { Log.w(TAG, "server 未配置，跳过连接"); return }
         val wsUrl = server.replace("http://", "ws://").replace("https://", "wss://")

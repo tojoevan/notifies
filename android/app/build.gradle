@@ -24,8 +24,8 @@ android {
         applicationId 'com.notifies.app'
         minSdk 26
         targetSdk 35
-        versionCode 2026122164
-        versionName '0.1.10-202612210848'
+        versionCode 2026122165
+        versionName '0.2.0-202612210907'
     }
 
     applicationVariants.all { variant ->
@@ -37,4 +37,5 @@ android {
 
 dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'androidx.core:core:1.13.1'
 }

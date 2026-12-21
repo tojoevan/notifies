@@ -3,14 +3,20 @@ package com.notifies.app
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
+import androidx.core.content.FileProvider
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 
-/** GitHub Releases 版本检查：发现新版给出提示，跳浏览器下载安装（不静默安装）。 */
+/** GitHub Releases 版本检查 + App 内后台下载 APK 并调起安装（不跳浏览器）。 */
 object Updater {
     private const val TAG = "notifies"
     private const val API = "https://api.github.com/repos/tojoevan/notifies/releases/latest"
@@ -64,12 +70,48 @@ object Updater {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
         } catch (_: Exception) { "0" }
 
-    /** 点按跳转浏览器：优先 APK 直链，否则 release 页。 */
-    fun open(ctx: Context, r: Result) {
-        val url = r.apkUrl ?: r.url
-        val i = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(i)
+    /** 后台下载 APK 到缓存目录，完成后用 FileProvider 拉起系统安装器。 */
+    fun downloadAndInstall(ctx: Context, url: String, onStatus: (String) -> Unit) {
+        val main = Handler(Looper.getMainLooper())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+            main.post {
+                onStatus("请先允许「安装未知应用」后重试")
+                try {
+                    ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${ctx.packageName}"))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (_: Exception) {}
+            }
+            return
+        }
+        main.post { onStatus("正在后台下载更新…") }
+        Thread {
+            try {
+                val dest = File(ctx.cacheDir, "notifies-update.apk")
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = true
+                conn.connectTimeout = 15000
+                conn.readTimeout = 60000
+                conn.inputStream.use { inp -> dest.outputStream().use { out -> inp.copyTo(out) } }
+                conn.disconnect()
+                main.post {
+                    onStatus("下载完成，正在调起安装…")
+                    try {
+                        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", dest)
+                        val i = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(uri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        ctx.startActivity(i)
+                    } catch (e: Exception) {
+                        onStatus("调起安装失败：${e.message}")
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "download failed: ${e.message}")
+                main.post { onStatus("下载失败：${e.message}") }
+            }
+        }.start()
     }
 
     /** 语义化版本比较：a 比 b 新返回 true。非数字段回退字符串不等判断。 */

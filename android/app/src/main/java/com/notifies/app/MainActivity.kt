@@ -4,15 +4,20 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
@@ -23,81 +28,132 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var updateView: TextView
     private lateinit var pendingBox: LinearLayout
+    private lateinit var pagePending: LinearLayout
+    private lateinit var pageService: LinearLayout
+    private lateinit var pageAbout: LinearLayout
+    private lateinit var pageViews: List<View>
+    private lateinit var tabs: List<TextView>
     private var updateResult: Updater.Result? = null
     private var pendingFocusKey: String? = null
     private var pendingFocusHandled = false
+
+    private val cTitle = 0xFF1A1D24.toInt()
+    private val cMuted = 0xFF6B7280.toInt()
+    private val cAccent = 0xFF2F6BFF.toInt()
+    private val cDanger = 0xFFE5484D.toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingFocusKey = intent.getStringExtra("focus_key")
 
-        val pad = 48
+        val pad = 40
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            // targetSdk 35 强制 edge-to-edge，需主动让出状态栏高度，否则标题钻进状态栏
-            @Suppress("DEPRECATION")
+            setBackgroundColor(0xFFF7F8FA.toInt())
+            setPadding(pad, pad, pad, 0)
             setOnApplyWindowInsetsListener { v, insets ->
-                v.setPadding(pad, pad + insets.systemWindowInsetTop, pad, pad)
+                v.setPadding(pad, pad + insets.systemWindowInsetTop, pad, insets.systemWindowInsetBottom)
                 insets
             }
         }
         val title = TextView(this).apply {
             text = "notifies"
             textSize = 26f
-            setTextColor(0xFFE6E8EE.toInt())
+            setTextColor(cTitle)
+            paint.isFakeBoldText = true
         }
         val sub = TextView(this).apply {
             text = "X notifies U · 第一版 demo"
             textSize = 13f
-            setTextColor(0xFF8B90A0.toInt())
-            setPadding(0, 0, 0, 36)
+            setTextColor(cMuted)
+            setPadding(0, 2, 0, 12)
         }
+
+        // ---------- 页1：待确认消息 ----------
+        pagePending = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        pendingBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        pagePending.addView(pendingBox)
+
+        // ---------- 页2：服务 ----------
+        pageService = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         input = EditText(this).apply {
-            hint = "服务器地址，如 http://192.168.1.10:8000"
+            hint = "服务器地址，如 https://notifies.study3d.com"
             setText(Store.server(this@MainActivity))
             isSingleLine = true
         }
         val save = Button(this).apply { text = "保存并启动服务" }
         val stop = Button(this).apply { text = "停止服务" }
-        val refresh = Button(this).apply { text = "检查更新" }
-        val download = Button(this).apply { text = "下载最新版 APK" }
         status = TextView(this).apply {
-            textSize = 13f
-            setTextColor(0xFF8B90A0.toInt())
-            setPadding(0, 32, 0, 0)
+            textSize = 12f
+            setTextColor(cMuted)
+            setPadding(0, 24, 0, 0)
         }
+        val copyDebug = Button(this).apply { text = "一键复制 debug 信息" }
+        pageService.addView(input)
+        pageService.addView(save)
+        pageService.addView(stop)
+        pageService.addView(status)
+        pageService.addView(copyDebug)
+
+        // ---------- 页3：关于 / 更新 ----------
+        pageAbout = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         updateView = TextView(this).apply {
             text = "版本：${Updater.currentVersion(this@MainActivity)} · 检查更新中…"
             textSize = 13f
-            setTextColor(0xFF8B90A0.toInt())
+            setTextColor(cMuted)
             setPadding(0, 24, 0, 0)
         }
-        val pendingTitle = TextView(this).apply {
-            text = "待确认消息"
-            textSize = 16f
-            setTextColor(0xFFE6E8EE.toInt())
-            setPadding(0, 40, 0, 12)
-        }
-        pendingBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val refresh = Button(this).apply { text = "检查更新" }
+        val download = Button(this).apply { text = "后台下载并安装最新版" }
         val hint = TextView(this).apply {
             text = "提示：手机与服务端需在同一网络。首次请允许通知权限。\n" +
-                   "小部件只显示待确认数，点击会打开本页，在下方填写说明后应答。\n" +
+                   "小部件可拖拽调整宽高，最多显示 3 条待确认标题。\n" +
                    "桌面长按 → 小部件 → notifies 可添加小部件。"
             textSize = 12f
-            setTextColor(0xFF8B90A0.toInt())
-            setPadding(0, 32, 0, 0)
+            setTextColor(cMuted)
+            setPadding(0, 28, 0, 0)
         }
-        root.addView(title); root.addView(sub); root.addView(input)
-        root.addView(save); root.addView(stop); root.addView(refresh); root.addView(download)
-        root.addView(status); root.addView(updateView)
-        root.addView(pendingTitle); root.addView(pendingBox); root.addView(hint)
+        pageAbout.addView(updateView)
+        pageAbout.addView(refresh)
+        pageAbout.addView(download)
+        pageAbout.addView(hint)
+
+        fun scrollOf(v: View): ScrollView = ScrollView(this).apply { addView(v) }
+        pageViews = listOf(scrollOf(pagePending), scrollOf(pageService), scrollOf(pageAbout))
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        pageViews.forEach { content.addView(it) }
+
+        // ---------- 底部标签栏 ----------
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(0xFFFFFFFF.toInt())
+            setPadding(0, 10, 0, 10)
+        }
+        tabs = listOf("消息", "服务", "关于").mapIndexed { i, label ->
+            TextView(this).apply {
+                text = label
+                textSize = 14f
+                gravity = Gravity.CENTER
+                setPadding(0, 18, 0, 18)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { switchTab(i) }
+            }.also { bar.addView(it) }
+        }
+        content.also {
+            root.addView(title); root.addView(sub); root.addView(content); root.addView(bar)
+        }
         setContentView(root)
 
+        // ---------- 事件 ----------
         save.setOnClickListener {
             val url = input.text.toString().trim().trimEnd('/')
             if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                Toast.makeText(this, "地址需以 http:// 开头", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "地址需以 http:// 或 https:// 开头", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             Store.setServer(this, url)
@@ -111,11 +167,61 @@ class MainActivity : Activity() {
             Toast.makeText(this, "服务已停止", Toast.LENGTH_SHORT).show()
             refreshStatus()
         }
+        copyDebug.setOnClickListener {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("notifies-debug", debugText()))
+            Toast.makeText(this, "已复制 debug 信息", Toast.LENGTH_SHORT).show()
+        }
         refresh.setOnClickListener { checkUpdate() }
-        download.setOnClickListener { openDownload() }
+        download.setOnClickListener { downloadUpdate() }
+
+        switchTab(if (pendingFocusKey != null) 0 else 0)
         refreshStatus()
         checkUpdate()
         renderPending()
+    }
+
+    private fun switchTab(i: Int) {
+        pageViews.forEachIndexed { idx, v ->
+            v.visibility = if (idx == i) View.VISIBLE else View.GONE
+        }
+        tabs.forEachIndexed { idx, t ->
+            t.setTextColor(if (idx == i) cAccent else cMuted)
+            t.paint.isFakeBoldText = idx == i
+        }
+        when (i) {
+            0 -> renderPending()
+            1 -> refreshStatus()
+            2 -> {}
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshStatus()
+        renderPending()
+    }
+
+    /** 供“复制 debug”和状态页展示的诊断文本。 */
+    private fun debugText(): String {
+        val ev = try { JSONArray(Store.events(this)) } catch (_: Exception) { JSONArray() }
+        val nm = getSystemService(NotificationManager::class.java)
+        val canBadge = nm.getNotificationChannel(NotifyService.CH_CRITICAL)?.canShowBadge()
+        return buildString {
+            appendLine("== notifies debug ==")
+            appendLine("version=${Updater.currentVersion(this@MainActivity)}")
+            appendLine("server=${Store.server(this@MainActivity)}")
+            appendLine("criticalCount=${Store.criticalCount(this@MainActivity)}")
+            appendLine("events(${ev.length()})=$ev")
+            appendLine("received=${Store.received(this@MainActivity)}")
+            appendLine("alarm=${Store.alarmState(this@MainActivity)}")
+            appendLine("channelShowBadge=$canBadge")
+        }
+    }
+
+    private fun refreshStatus() {
+        val s = Store.server(this)
+        status.text = if (s.isBlank()) "状态：未配置服务器" else debugText()
     }
 
     private fun checkUpdate() {
@@ -124,44 +230,32 @@ class MainActivity : Activity() {
         Updater.check(this) { r ->
             updateResult = r
             if (r.hasUpdate) {
-                updateView.text = "版本：${r.current} → 新版本 ${r.latest} 可用 · 点击下载安装"
-                updateView.setTextColor(0xFF4C9AFF.toInt())
-                updateView.setOnClickListener { Updater.open(this, r) }
+                updateView.text = "版本：${r.current} → 新版本 ${r.latest} 可用 · 点击后台下载安装"
+                updateView.setTextColor(cAccent)
+                updateView.setOnClickListener { downloadUpdate() }
                 Toast.makeText(this, "发现新版本 ${r.latest}", Toast.LENGTH_SHORT).show()
             } else {
                 updateView.text = if (r.latest == null)
                     "版本：${r.current} · 更新检查失败（需联网）· 点击重试"
                 else "版本：${r.current} · 已是最新"
-                updateView.setTextColor(0xFF8B90A0.toInt())
+                updateView.setTextColor(cMuted)
                 updateView.setOnClickListener { checkUpdate() }
             }
         }
     }
 
-    /** 用浏览器打开服务端托管的 APK 下载链接（不打断前台报警服务）。 */
-    private fun openDownload() {
+    /** App 内后台下载并拉起安装（优先服务端 /download，免跳浏览器）。 */
+    private fun downloadUpdate() {
         val s = Store.server(this).trimEnd('/')
-        if (s.isBlank()) {
+        val url = if (s.isNotBlank()) "$s/download" else updateResult?.apkUrl
+        if (url.isNullOrBlank()) {
             Toast.makeText(this, "请先配置服务器地址", Toast.LENGTH_SHORT).show()
             return
         }
-        try {
-            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("$s/download")))
-        } catch (e: Exception) {
-            Toast.makeText(this, "打开浏览器失败：${e.message}", Toast.LENGTH_SHORT).show()
+        Updater.downloadAndInstall(this, url) { msg ->
+            runOnUiThread { updateView.text = msg }
         }
-    }
-
-    override fun onResume() { super.onResume(); refreshStatus(); renderPending() }
-
-    private fun refreshStatus() {
-        val s = Store.server(this)
-        val ev = try { JSONArray(Store.events(this)) } catch (_: Exception) { JSONArray() }
-        val sevs = (0 until ev.length()).mapNotNull { ev.optJSONObject(it)?.optString("severity") }
-        val nm = getSystemService(NotificationManager::class.java)
-        val canBadge = nm.getNotificationChannel(NotifyService.CH_CRITICAL)?.canShowBadge()
-        status.text = if (s.isBlank()) "状态：未配置服务器"
-        else "服务器：$s\n待确认角标：${Store.criticalCount(this)}（事件数 ${ev.length()}，severity=$sevs）\n已收消息帧：${Store.received(this)}\n响铃：${Store.alarmState(this)}\n系统渠道角标开关：$canBadge"
+        switchTab(2)
     }
 
     /** 从本地缓存渲染待确认消息列表；critical 优先、升级次数高优先。 */
@@ -178,7 +272,8 @@ class MainActivity : Activity() {
             pendingBox.addView(TextView(this).apply {
                 text = "（暂无待确认消息）"
                 textSize = 13f
-                setTextColor(0xFF8B90A0.toInt())
+                setTextColor(cMuted)
+                setPadding(0, 24, 0, 0)
             })
             return
         }
@@ -193,7 +288,8 @@ class MainActivity : Activity() {
                 text = "$tag $title" + (if (esc > 0) "  ⚠升级×$esc" else "") +
                        (if (body.isNotBlank()) "\n$body" else "")
                 textSize = 14f
-                setTextColor(if (sev == "critical") 0xFFE5484D.toInt() else 0xFFE6E8EE.toInt())
+                setTextColor(cTitle)
+                setPadding(0, 16, 0, 4)
             }
             val btn = Button(this).apply {
                 text = "确认并填写说明"
@@ -202,7 +298,7 @@ class MainActivity : Activity() {
             btn.setOnClickListener { showAckDialog(key, title) }
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(0, 16, 0, 16)
+                setPadding(0, 4, 0, 12)
             }
             card.addView(label); card.addView(btn)
             pendingBox.addView(card)
@@ -261,6 +357,7 @@ class MainActivity : Activity() {
         }
         Store.setEvents(this, keep.toString())
         Store.setBadge(this, critical)
+        Badge.setHyperOs(this, critical)
         NotifiesWidget.refreshAll(this)
         renderPending()
         refreshStatus()
