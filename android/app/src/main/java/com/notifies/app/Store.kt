@@ -10,6 +10,7 @@ object Store {
     private const val K_BADGE = "badge"
     private const val K_RECV = "recv"
     private const val K_ALARM = "alarm"
+    private const val K_SALT = "id_salt"
 
     fun server(ctx: Context): String =
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_SERVER, "") ?: ""
@@ -48,6 +49,16 @@ object Store {
 
     fun setBadge(ctx: Context, n: Int) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putInt(K_BADGE, n).apply()
+    }
+
+    /** 通知 id 偏移：换一个 id 等于发出一条“新通知”，用于让 HyperOS 重新计入未读角标。 */
+    fun idSalt(ctx: Context): Int =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(K_SALT, 0)
+
+    fun bumpIdSalt(ctx: Context): Int {
+        val n = idSalt(ctx) + 1
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putInt(K_SALT, n).apply()
+        return n
     }
 
     /** 直接从待确认事件列表计算 critical 数，避免单独存数的角标与列表不同步。 */

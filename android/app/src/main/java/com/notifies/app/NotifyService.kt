@@ -32,6 +32,7 @@ class NotifyService : Service() {
         const val CH_CRITICAL = "critical"
         const val CH_WARN = "warn"
         const val CH_INFO = "info"
+        const val CH_SILENT = "silent"
         const val ACTION_ACK = "com.notifies.ACK"
         const val ACTION_STOP_ALARM = "com.notifies.STOP_ALARM"
         const val ACTION_RESTORE = "com.notifies.RESTORE"
@@ -54,6 +55,8 @@ class NotifyService : Service() {
     private var reconnect = 0
     private var muted = false // 用户已打开 App 看过消息：同一批未确认消息不再响铃，新消息到来后恢复
     private var refreshedOnce = false // 进程启动后首次快照强制刷新一次通知，确保升级后角标状态正确
+    private var suppressRestore = false // refreshBadge 主动换 id 重建期间，忽略旧通知 cancel 触发的 ACTION_RESTORE
+    private fun notifId(key: String) = key.hashCode() + Store.idSalt(this)
     private val reconnectHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
@@ -67,17 +70,23 @@ class NotifyService : Service() {
     fun markViewed() {
         muted = true
         stopAlarm()
-        refreshBadge()
     }
 
     /**
-     * HyperOS 打开 App 会清掉桌面角标数字；通知仍在但角标不会自己回来。
-     * 退出前台/浏览消息时静默重建通知并重发角标广播，把未确认数写回桌面。
+     * HyperOS 打开 App 会把该应用通知标为已读并清掉桌面角标；同 id 重新 notify 无法恢复。
+     * 这里换一批新通知 id 静默重建 active 通知（等价于“新未读通知”），让桌面角标回到未确认数。
      */
     fun refreshBadge() {
         if (active.isEmpty()) return
-        restoreMissing(force = true)
+        val nm = getSystemService(NotificationManager::class.java)
+        suppressRestore = true
+        for (e in active.values) nm.cancel(notifId(e.getString("key")))
+        Store.bumpIdSalt(this)
+        for (e in active.values) {
+            try { showEventNotification(e, silent = true) } catch (ex: Exception) { Log.e(TAG, "refresh failed", ex) }
+        }
         Badge.setHyperOs(this, Store.criticalCount(this))
+        main.postDelayed({ suppressRestore = false }, 500)
     }
 
     /** 通知栏里缺失的未确认事件补发通知，保证图标角标只在确认后才撤销。 */
@@ -85,7 +94,7 @@ class NotifyService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         val shown = nm.activeNotifications.map { it.id }.toSet()
         for (e in active.values) {
-            if (!force && e.getString("key").hashCode() in shown) continue
+            if (!force && notifId(e.getString("key")) in shown) continue
             try { showEventNotification(e) } catch (ex: Exception) { Log.e(TAG, "restore failed", ex) }
         }
     }
@@ -97,6 +106,7 @@ class NotifyService : Service() {
             }
             ACTION_STOP_ALARM -> markViewed()
             ACTION_RESTORE -> {
+                if (suppressRestore) return START_STICKY
                 val key = intent.getStringExtra("key")
                 val e = if (key != null) active[key] else null
                 if (e != null) {
@@ -180,7 +190,7 @@ class NotifyService : Service() {
                     val e = msg.getJSONObject("event")
                     active.remove(e.getString("key"))
                     val nm = getSystemService(NotificationManager::class.java)
-                    nm.cancel(e.getString("key").hashCode())
+                    nm.cancel(notifId(e.getString("key")))
                     reconcile()
                 }
             }
@@ -209,9 +219,9 @@ class NotifyService : Service() {
         for (id in ids) NotifiesWidget.refreshOne(this, awm, id)
     }
 
-    private fun showEventNotification(e: JSONObject) {
+    private fun showEventNotification(e: JSONObject, silent: Boolean = false) {
         val sev = e.optString("severity")
-        val channel = when (sev) {
+        val channel = if (silent) CH_SILENT else when (sev) {
             "critical" -> CH_CRITICAL
             "warn" -> CH_WARN
             else -> CH_INFO
@@ -258,7 +268,7 @@ class NotifyService : Service() {
             .addAction(android.R.drawable.ic_menu_save, "确认", pi)
 
         getSystemService(NotificationManager::class.java)
-            .notify(key.hashCode(), builder.build())
+            .notify(notifId(key), builder.build())
     }
 
     private fun startAlarm() {
@@ -322,6 +332,12 @@ class NotifyService : Service() {
             ch.setShowBadge(true)
             nm.createNotificationChannel(ch)
         }
+        // 静默渠道：仅用于换 id 重建通知以恢复 HyperOS 角标，不响铃不震动不弹横幅
+        val silent = NotificationChannel(CH_SILENT, "紧急（静默恢复）", NotificationManager.IMPORTANCE_DEFAULT)
+        silent.setSound(null, null)
+        silent.enableVibration(false)
+        silent.setShowBadge(true)
+        nm.createNotificationChannel(silent)
     }
 
     private fun foregroundNotification(): android.app.Notification {
