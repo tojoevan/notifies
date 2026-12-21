@@ -49,4 +49,15 @@ object Store {
     fun setBadge(ctx: Context, n: Int) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putInt(K_BADGE, n).apply()
     }
+
+    /** 直接从待确认事件列表计算 critical 数，避免单独存数的角标与列表不同步。 */
+    fun criticalCount(ctx: Context): Int {
+        val arr = try { org.json.JSONArray(events(ctx)) } catch (_: Exception) { return 0 }
+        var n = 0
+        for (i in 0 until arr.length()) {
+            val e = arr.optJSONObject(i) ?: continue
+            if (e.optString("severity").trim() == "critical") n++
+        }
+        return n
+    }
 }

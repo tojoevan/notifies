@@ -25,7 +25,7 @@ class NotifiesWidget : AppWidgetProvider() {
 
         fun refreshOne(context: Context, awm: AppWidgetManager, id: Int) {
             val views = RemoteViews(context.packageName, R.layout.widget)
-            val n = Store.badge(context)
+            val n = Store.criticalCount(context)
             views.setTextViewText(R.id.widget_count, n.toString())
             views.setTextColor(R.id.widget_count,
                 if (n > 0) 0xFFE5484D.toInt() else 0xFF46A758.toInt())

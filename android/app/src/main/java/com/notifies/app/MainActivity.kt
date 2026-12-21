@@ -155,8 +155,10 @@ class MainActivity : Activity() {
 
     private fun refreshStatus() {
         val s = Store.server(this)
+        val ev = try { JSONArray(Store.events(this)) } catch (_: Exception) { JSONArray() }
+        val sevs = (0 until ev.length()).mapNotNull { ev.optJSONObject(it)?.optString("severity") }
         status.text = if (s.isBlank()) "状态：未配置服务器"
-        else "服务器：$s\n待确认角标：${Store.badge(this)}\n已收消息帧：${Store.received(this)}\n响铃：${Store.alarmState(this)}"
+        else "服务器：$s\n待确认角标：${Store.criticalCount(this)}（事件数 ${ev.length()}，severity=$sevs）\n已收消息帧：${Store.received(this)}\n响铃：${Store.alarmState(this)}"
     }
 
     /** 从本地缓存渲染待确认消息列表；critical 优先、升级次数高优先。 */
