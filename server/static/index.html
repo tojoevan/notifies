@@ -6,6 +6,7 @@
 <title>notifies · 测试面板</title>
 <style>
   :root{--bg:#f6f7f9;--card:#ffffff;--line:#e3e6eb;--txt:#1f2329;--mut:#6b7280}
+  html{-webkit-text-size-adjust:100%}
   *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--txt);
     font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
   .wrap{max-width:860px;margin:0 auto;padding:28px 20px 60px}
@@ -23,6 +24,7 @@
   button:disabled{opacity:.4;cursor:not-allowed}
   .field{display:flex;gap:8px;margin-top:12px}
   input{flex:1;background:#ffffff;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:9px 12px;font-size:13px}
+  #f-key{max-width:220px}
   .ev{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
   .ev:last-child{border-bottom:0}
   .dot{width:9px;height:9px;border-radius:50%;flex:none}
@@ -33,6 +35,26 @@
   .pill.active{color:#b45309}.pill.ack{color:#1a7f37}.pill.resolved{color:var(--mut)}
   .pill .esc{color:#c0353a;font-weight:700}
   .empty{color:var(--mut);text-align:center;padding:24px}
+  @media (max-width:640px){
+    .wrap{padding:18px 14px calc(40px + env(safe-area-inset-bottom))}
+    h1{font-size:18px}
+    .tag{margin-bottom:16px;line-height:1.6}
+    .stats{gap:10px;margin-bottom:16px}
+    .stat{padding:10px 12px}
+    .stat b{font-size:20px}
+    .stat span{font-size:11px}
+    .panel{padding:14px;margin-bottom:14px;border-radius:10px}
+    button{padding:11px 18px}
+    button.ghost{padding:8px 14px}
+    .field{flex-direction:column;gap:8px}
+    .field input{flex:none;width:100%;font-size:16px}
+    #f-key{max-width:none}
+    .ev{flex-wrap:wrap;align-items:flex-start;gap:8px 10px}
+    .ev .dot{margin-top:6px}
+    .ev .body{flex:1 1 calc(100% - 24px);overflow-wrap:anywhere}
+    .ev .m{white-space:normal}
+    .ev .pill{margin-left:19px}
+  }
 </style>
 </head>
 <body>
@@ -54,7 +76,7 @@
     </div>
     <div class="field">
       <input id="f-title" placeholder="标题（留空用默认）">
-      <input id="f-key" placeholder="key（留空自动生成）" style="max-width:220px">
+      <input id="f-key" placeholder="key（留空自动生成）">
     </div>
   </div>
 
