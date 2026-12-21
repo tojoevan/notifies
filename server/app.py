@@ -1,6 +1,7 @@
 """notifies 服务端：分级 + key 去重 + 确认 + 未确认升级 + WebSocket 广播 + Study3D ID 鉴权 + 多用户隔离。"""
 import asyncio
 import hashlib
+from collections import deque
 import json
 import os
 import secrets
@@ -19,8 +20,10 @@ import oidc
 
 DB_PATH = os.getenv("NOTIFIES_DB", os.path.join(os.path.dirname(__file__), "notifies.db"))
 APK_DIR = os.path.join(os.path.dirname(__file__), "apks")
-# demo 用秒级阶梯便于观察；正式版改分钟级
-ESCALATE_STEPS = [int(x) for x in os.getenv("NOTIFIES_ESCALATE_STEPS", "10,20,30").split(",")]
+# 未确认升级阶梯（秒）：默认 1 / 5 / 15 分钟
+ESCALATE_STEPS = [int(x) for x in os.getenv("NOTIFIES_ESCALATE_STEPS", "60,300,900").split(",")]
+# 推送限流：每个用户每分钟最多 /api/notify 次数（0 关闭）
+RATE_LIMIT = int(os.getenv("NOTIFIES_RATE_LIMIT", "60"))
 TICK = float(os.getenv("NOTIFIES_TICK", "2"))
 SESSION_TTL = int(os.getenv("NOTIFIES_SESSION_DAYS", "30")) * 86400
 DEVICE_TTL = int(os.getenv("NOTIFIES_DEVICE_DAYS", "90")) * 86400
@@ -34,6 +37,26 @@ STATE_COOKIE = "nt_oidc_state"
 
 SEVERITIES = {"critical", "warn", "info"}
 _lock = threading.Lock()
+_rate_lock = threading.Lock()
+_rate_hits: dict = {}
+
+
+def _check_notify_rate(owner: str) -> int:
+    """滑动窗口限流：返回 0 放行，否则返回建议等待秒数。"""
+    if RATE_LIMIT <= 0:
+        return 0
+    t = time.time()
+    with _rate_lock:
+        dq = _rate_hits.setdefault(owner, deque())
+        while dq and t - dq[0] >= 60:
+            dq.popleft()
+        if len(dq) >= RATE_LIMIT:
+            return max(1, int(60 - (t - dq[0])) + 1)
+        dq.append(t)
+        if len(_rate_hits) > 500:  # 防止长期运行后字典无限增长
+            for k in [k for k, v in _rate_hits.items() if not v or t - v[-1] >= 60]:
+                _rate_hits.pop(k, None)
+        return 0
 _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 _conn.row_factory = sqlite3.Row
 _conn.execute("""CREATE TABLE IF NOT EXISTS events (
@@ -533,6 +556,11 @@ async def notify(n: NotifyIn, user: dict = Depends(require_user)):
         owner = user.get("sub") or ""
         if not owner:
             return JSONResponse({"error": "无法识别用户"}, status_code=403)
+    wait = _check_notify_rate(owner)
+    if wait:
+        return JSONResponse(
+            {"error": f"推送过于频繁，请 {wait} 秒后再试（每分钟最多 {RATE_LIMIT} 条）"},
+            status_code=429, headers={"Retry-After": str(wait)})
     ts = now()
     with _lock:
         seq = _next_seq()
@@ -718,6 +746,16 @@ async def download(user: dict = Depends(require_personal_user)):
 
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+
+
+@app.get("/health")
+async def health():
+    try:
+        with _lock:
+            _conn.execute("SELECT 1").fetchone()
+        return {"ok": True}
+    except Exception:
+        return JSONResponse({"ok": False}, status_code=503)
 
 
 @app.get("/favicon.ico", include_in_schema=False)

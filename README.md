@@ -25,7 +25,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 - 测试面板：<http://127.0.0.1:8000/>
-- 升级阶梯默认秒级 `10,20,30`（demo 便于观察），可用环境变量覆盖：
+- 升级阶梯默认 1/5/15 分钟（`NOTIFIES_ESCALATE_STEPS=60,300,900`）；本地想快速观察升级可覆盖为秒级：
   `NOTIFIES_ESCALATE_STEPS="6,12,18" NOTIFIES_TICK=2 .venv/bin/uvicorn app:app ...`
 - 数据库：`server/notifies.db`（SQLite，自动生成）
 
@@ -43,9 +43,10 @@ cd android
 ### 3. 验证闭环
 
 1. 面板发一条 **Critical** → 手机弹出常驻通知 + 循环响铃，小部件角标变 1
-2. 等 10/20/30 秒 → 通知标题出现「⚠升级×N」（未确认持续升级）
+2. 等 1/5/15 分钟（本地开发可用 `NOTIFIES_ESCALATE_STEPS` 改成秒级）→ 通知标题出现「⚠升级×N」（未确认持续升级）
 3. 点通知的「确认」或点小部件 → 响铃立即停止、通知消失、角标归零
 4. 发 **Warn** → 响一次不升级；发 **Info** → 静默，只进事件流，不计角标
+5. 服务端冒烟测试（临时库，不碰生产数据）：`cd server && .venv/bin/python smoke_test.py`
 
 ## 接口
 
@@ -112,6 +113,8 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | auth 后台为 notifies 创建的应用凭证 |
 | `NOTIFIES_SESSION_DAYS` / `NOTIFIES_DEVICE_DAYS` | 浏览器会话 / App 设备令牌有效期（默认 30 / 90 天） |
 | `NOTIFIES_HISTORY_DAYS` | 已结束（ack/resolved）事件保留天数（默认 14），超期自动清理 |
+| `NOTIFIES_ESCALATE_STEPS` | 未确认升级阶梯（秒，逗号分隔），默认 `60,300,900`（1/5/15 分钟） |
+| `NOTIFIES_RATE_LIMIT` | 每个用户每分钟最多 `/api/notify` 次数（默认 60，0 关闭），超限返回 429 |
 
 缺失 OIDC 配置时服务端拒绝所有请求（fail closed）。App 登录过期后会收到「notifies 登录已过期」提示，重新登录即可。
 
@@ -119,6 +122,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 
 - 状态机简化为 `active → ack/resolved`，delivered/read 按设备记录留待后续
 - 移动端最后一公里用前台服务 + WebSocket 保活（25s 心跳 + 网络恢复即时重连）；进程被杀/WS 断开时由 WorkManager 每 15 分钟拉 `/api/poll` 兜底补通知、角标与小部件；APNs/厂商通道留待后续
-- 升级阶梯为秒级，正式版改分钟级（5/15/30）
+- 升级阶梯默认 1/5/15 分钟（可用 `NOTIFIES_ESCALATE_STEPS` 调整）
+- 健康检查：`GET /health` 返回 `{"ok": true}`，可用于外部探活
 
 下一步：调研全部竞品后再评估扩容能力（见设计文档第 5、11 节）。
