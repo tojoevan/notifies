@@ -16,6 +16,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,15 +34,25 @@ class MainActivity : Activity() {
     private lateinit var pageService: LinearLayout
     private lateinit var pageAbout: LinearLayout
     private lateinit var pageViews: List<View>
-    private lateinit var tabs: List<TextView>
+    private lateinit var tabUis: List<TabUi>
     private var updateResult: Updater.Result? = null
     private var pendingFocusKey: String? = null
     private var pendingFocusHandled = false
 
     private val cTitle = 0xFF1A1D24.toInt()
     private val cMuted = 0xFF6B7280.toInt()
+    private val cMutedTab = 0xFF9CA3AF.toInt()
     private val cAccent = 0xFF2F6BFF.toInt()
     private val cDanger = 0xFFE5484D.toInt()
+
+    private class TabUi(
+        val root: LinearLayout,
+        val icon: ImageView,
+        val label: TextView,
+        val badge: TextView
+    )
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,10 +61,10 @@ class MainActivity : Activity() {
         val pad = 40
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFFF7F8FA.toInt())
-            setPadding(pad, pad, pad, 0)
+            setBackgroundColor(0xFFFFFFFF.toInt())
+            setPadding(0, 0, 0, 0)
             setOnApplyWindowInsetsListener { v, insets ->
-                v.setPadding(pad, pad + insets.systemWindowInsetTop, pad, insets.systemWindowInsetBottom)
+                v.setPadding(0, insets.systemWindowInsetTop, 0, insets.systemWindowInsetBottom)
                 insets
             }
         }
@@ -60,13 +72,14 @@ class MainActivity : Activity() {
             text = "notifies"
             textSize = 26f
             setTextColor(cTitle)
+            setPadding(pad, pad, pad, 0)
             paint.isFakeBoldText = true
         }
         val sub = TextView(this).apply {
             text = "X notifies U · 第一版 demo"
             textSize = 13f
             setTextColor(cMuted)
-            setPadding(0, 2, 0, 12)
+            setPadding(pad, 2, pad, 12)
         }
 
         // ---------- 页1：待确认消息 ----------
@@ -123,30 +136,63 @@ class MainActivity : Activity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFFF7F8FA.toInt())
+            setPadding(pad, 0, pad, 0)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         pageViews.forEach { content.addView(it) }
 
-        // ---------- 底部标签栏 ----------
+        // ---------- 底部标签栏：图标 + 文字 + 未读徽标 ----------
+        val divider = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1))
+            setBackgroundColor(0xFFE5E7EB.toInt())
+        }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundColor(0xFFFFFFFF.toInt())
-            setPadding(0, 10, 0, 10)
         }
-        tabs = listOf("消息", "服务", "关于").mapIndexed { i, label ->
-            TextView(this).apply {
-                text = label
-                textSize = 14f
+        val tabDefs = listOf(
+            Pair("消息", R.drawable.ic_tab_msg),
+            Pair("服务", R.drawable.ic_tab_service),
+            Pair("关于", R.drawable.ic_tab_about)
+        )
+        tabUis = tabDefs.mapIndexed { i, (labelText, iconRes) ->
+            val icon = ImageView(this).apply {
+                setImageResource(iconRes)
+                layoutParams = FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)
+            }
+            val badge = TextView(this).apply {
+                textSize = 9f
+                setTextColor(0xFFFFFFFF.toInt())
+                setBackgroundResource(R.drawable.badge_dot)
                 gravity = Gravity.CENTER
-                setPadding(0, 18, 0, 18)
+                visibility = View.GONE
+                layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.END or Gravity.TOP)
+            }
+            val iconWrap = FrameLayout(this).apply {
+                layoutParams = LinearLayout.LayoutParams(dp(32), dp(24))
+                addView(icon); addView(badge)
+            }
+            val label = TextView(this).apply {
+                text = labelText
+                textSize = 11f
+                setPadding(0, dp(2), 0, 0)
+            }
+            val tab = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(0, dp(8), 0, dp(8))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(iconWrap); addView(label)
                 setOnClickListener { switchTab(i) }
-            }.also { bar.addView(it) }
+            }
+            bar.addView(tab)
+            TabUi(tab, icon, label, badge)
         }
-        content.also {
-            root.addView(title); root.addView(sub); root.addView(content); root.addView(bar)
-        }
+        root.addView(title); root.addView(sub); root.addView(content)
+        root.addView(divider); root.addView(bar)
         setContentView(root)
 
         // ---------- 事件 ----------
@@ -185,9 +231,11 @@ class MainActivity : Activity() {
         pageViews.forEachIndexed { idx, v ->
             v.visibility = if (idx == i) View.VISIBLE else View.GONE
         }
-        tabs.forEachIndexed { idx, t ->
-            t.setTextColor(if (idx == i) cAccent else cMuted)
-            t.paint.isFakeBoldText = idx == i
+        tabUis.forEachIndexed { idx, t ->
+            val color = if (idx == i) cAccent else cMutedTab
+            t.icon.setColorFilter(color)
+            t.label.setTextColor(color)
+            t.label.paint.isFakeBoldText = idx == i
         }
         when (i) {
             0 -> renderPending()
@@ -200,6 +248,19 @@ class MainActivity : Activity() {
         super.onResume()
         refreshStatus()
         renderPending()
+    }
+
+    /** 消息 tab 徽标：待确认事件总数。 */
+    private fun updateTabBadge() {
+        if (!::tabUis.isInitialized) return
+        val n = try { JSONArray(Store.events(this)).length() } catch (_: Exception) { 0 }
+        val b = tabUis[0].badge
+        if (n > 0) {
+            b.text = if (n > 9) "9+" else n.toString()
+            b.visibility = View.VISIBLE
+        } else {
+            b.visibility = View.GONE
+        }
     }
 
     /** 供“复制 debug”和状态页展示的诊断文本。 */
@@ -260,6 +321,7 @@ class MainActivity : Activity() {
 
     /** 从本地缓存渲染待确认消息列表；critical 优先、升级次数高优先。 */
     private fun renderPending() {
+        updateTabBadge()
         pendingBox.removeAllViews()
         val arr = try { JSONArray(Store.events(this)) } catch (_: Exception) { JSONArray() }
         val items = mutableListOf<JSONObject>()
