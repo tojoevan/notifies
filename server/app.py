@@ -472,7 +472,7 @@ def auth_logout(request: Request):
     if cfg.enabled and id_token:
         target = f"{cfg.logout_endpoint}?{urlencode({'id_token_hint': id_token, 'post_logout_redirect_uri': cfg.post_logout_uri})}"
     else:
-        target = "/auth/login"
+        target = "/"
     resp = RedirectResponse(target, status_code=302)
     resp.delete_cookie(SID_COOKIE, path="/")
     return resp
@@ -719,6 +719,7 @@ async def download(user: dict = Depends(require_personal_user)):
 
 @app.get("/")
 async def index(request: Request):
+    static_dir = os.path.join(os.path.dirname(__file__), "static")
     if not _resolve_user(request.cookies, request.headers.get("authorization")):
-        return RedirectResponse("/auth/login?next=/", status_code=302)
-    return FileResponse(os.path.join(os.path.dirname(__file__), "static", "index.html"))
+        return FileResponse(os.path.join(static_dir, "home.html"))
+    return FileResponse(os.path.join(static_dir, "index.html"))

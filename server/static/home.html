@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>notifies · 自托管告警通知</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#ffffff;--line:#e3e6eb;--txt:#1f2329;--mut:#6b7280;--primary:#3e63dd}
+  html{-webkit-text-size-adjust:100%}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  .wrap{max-width:860px;margin:0 auto;padding:28px 20px calc(48px + env(safe-area-inset-bottom))}
+  .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:44px}
+  .brand{font-size:16px;font-weight:700;letter-spacing:.2px}
+  .brand span{color:var(--mut);font-weight:400;font-size:12px;margin-left:6px}
+  .hero{text-align:center;margin-bottom:40px}
+  .hero h1{font-size:34px;line-height:1.2;margin:0 0 10px}
+  .hero p{color:var(--mut);font-size:15px;margin:0 auto 26px;max-width:520px}
+  .btn{display:inline-block;cursor:pointer;border:0;border-radius:8px;padding:12px 22px;font-size:14px;font-weight:600;color:#fff;background:var(--primary);text-decoration:none}
+  .btn:active{opacity:.85}
+  .tip{color:var(--mut);font-size:12px;margin-top:10px}
+  .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+  .feat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+  .feat h3{font-size:14px;margin:0 0 6px}
+  .feat p{margin:0;color:var(--mut);font-size:13px}
+  .foot{color:var(--mut);font-size:12px;text-align:center;margin-top:34px}
+  .foot a{color:var(--mut)}
+  @media (max-width:640px){
+    .wrap{padding:18px 14px calc(36px + env(safe-area-inset-bottom))}
+    .top{margin-bottom:30px}
+    .hero{margin-bottom:28px}
+    .hero h1{font-size:26px}
+    .hero p{font-size:14px}
+    .btn{display:block;padding:13px 20px}
+    .grid{grid-template-columns:1fr;gap:10px}
+    .feat{padding:14px;border-radius:10px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div class="brand">notifies<span>自托管告警通知</span></div>
+    <a class="btn" href="/auth/login?next=/" style="padding:8px 14px;font-size:13px">登录</a>
+  </div>
+
+  <div class="hero">
+    <h1>把告警推到你手机上，<br>确认了才消停。</h1>
+    <p>面向个人与小团队的自托管通知服务。事件实时推送到 Android 通知栏、桌面角标和小部件，未确认的紧急告警会持续响铃并阶梯升级。</p>
+    <a class="btn" href="/auth/login?next=/" id="login-btn">使用 Study3D ID 登录</a>
+    <div class="tip">登录后进入测试面板，管理事件与个人推送令牌</div>
+  </div>
+
+  <div class="grid">
+    <div class="feat">
+      <h3>实时推送 + 断线补拉</h3>
+      <p>WebSocket 实时下发，重连自动补回断线期间错过的变更，短暂出现过的告警也不会丢。</p>
+    </div>
+    <div class="feat">
+      <h3>确认闭环</h3>
+      <p>Critical 未确认按阶梯升级响铃；打开 App 即停铃，确认并填写说明才清角标，可回看最近已结束事件。</p>
+    </div>
+    <div class="feat">
+      <h3>Android 原生体验</h3>
+      <p>通知栏动作按钮、点击跳转链接、桌面图标角标、多行小部件，支持应用内下载升级。</p>
+    </div>
+    <div class="feat">
+      <h3>多用户隔离</h3>
+      <p>基于 Study3D ID 登录，每个人只看自己的事件；个人推送令牌一行 curl 即可接入自己的脚本和服务。</p>
+    </div>
+  </div>
+
+  <div class="foot">notifies · <a href="/auth/login?next=/">登录</a></div>
+</div>
+</body>
+</html>

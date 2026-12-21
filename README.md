@@ -10,6 +10,7 @@
 | 模块 | 路径 | 说明 |
 |---|---|---|
 | 服务端 | `server/` | FastAPI + SQLite + WebSocket；分级、key 去重、ack、未确认阶梯升级 |
+| 首页 | `server/static/home.html` | 未登录访问 `/` 展示的介绍页，点「登录」跳转 Study3D ID |
 | 测试面板 | `server/static/index.html` | 浏览器手动发 Critical/Warn/Info，实时查看事件流 |
 | Android 端 | `android/` | 前台服务 + WebSocket；分级通知、Critical 循环响铃、桌面小部件 |
 
@@ -50,7 +51,7 @@ cd android
 
 所有接口都需要认证（**Study3D ID** `https://auth.study3d.com` OIDC）。**数据按账号隔离**：事件归属到用户 `sub`，只能看到/确认/接收自己的事件，WS 也只推自己的。
 
-- **浏览器会话 Cookie**：打开 `https://notifies.study3d.com/` 会自动跳转 Study3D ID 登录，任何 Study3D ID 用户均可登录；测试面板同源携带，面板里可生成「我的推送令牌」。
+- **浏览器会话 Cookie**：访问 `https://notifies.study3d.com/` 未登录时显示介绍首页，点「登录」跳转 Study3D ID，登录后进入测试面板；任何 Study3D ID 用户均可登录，面板里可生成「我的推送令牌」。
 - **App 设备令牌**：App 内点登录走系统浏览器 OIDC，回调 `notifies://auth/callback` 后换取 `nt_...` 令牌，后续 WS/ack/下载带 `Authorization: Bearer <token>`；App 登录哪个账号就只收哪个账号的事件。
 - **个人推送令牌（推荐给脚本/workbench）**：面板「我的推送令牌」生成 `npt_...`，重置即旧令牌失效；用它推送的事件自动归属当前用户：
 
