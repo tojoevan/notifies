@@ -139,7 +139,7 @@ class NotifyService : Service() {
         val token = Store.token(this)
         if (token.isBlank()) { Log.w(TAG, "未登录，跳过连接"); return }
         val wsUrl = server.replace("http://", "ws://").replace("https://", "wss://")
-            .trimEnd('/') + "/ws"
+            .trimEnd('/') + "/ws" + (Store.lastSeq(this).let { if (it > 0) "?since=$it" else "" })
         client = OkHttpClient.Builder().build()
         val req = Request.Builder().url(wsUrl).header("Authorization", "Bearer $token").build()
         ws = client!!.newWebSocket(req, object : WebSocketListener() {
@@ -203,15 +203,37 @@ class NotifyService : Service() {
                         val e = arr.getJSONObject(i)
                         active[e.getString("key")] = e
                     }
+                    // 后面还有 history 补拉时先不推进游标，等 history 处理完再推进；否则中途崩溃会漏事件
+                    if (!msg.optBoolean("has_history", false)) Store.setLastSeq(this, msg.optLong("seq", 0))
                     // 重连/重启后重建未确认事件的通知，否则角标与通知栏会缺失；
                     // 通知栏里已有的不重复发（否则每次重连/快照都会再弹一次横幅）
                     restoreMissing(force = !refreshedOnce)
                     refreshedOnce = true
                     reconcile()
                 }
+                "history" -> {
+                    // 断线期间错过的全部变更（含 ack/resolved）：已结束的进“最近已结束”，仍在 active 的补回
+                    val arr = msg.optJSONArray("events") ?: JSONArray()
+                    var maxSeq = Store.lastSeq(this)
+                    for (i in 0 until arr.length()) {
+                        val e = arr.getJSONObject(i)
+                        val seq = e.optLong("seq", 0)
+                        if (seq > maxSeq) maxSeq = seq
+                        if (e.optString("state") == "active") {
+                            active[e.getString("key")] = e
+                        } else {
+                            active.remove(e.getString("key"))
+                            recordHistory(e)
+                        }
+                    }
+                    Store.setLastSeq(this, maxSeq)
+                    restoreMissing(force = false)
+                    reconcile()
+                }
                 "new", "update", "escalate" -> {
                     if (msg.optString("type") == "new") muted = false // 新消息重新开始响铃
                     val e = msg.getJSONObject("event")
+                    Store.setLastSeq(this, e.optLong("seq", 0))
                     active[e.getString("key")] = e
                     try { showEventNotification(e) }
                     catch (e2: Exception) { Log.e(TAG, "notify failed", e2) }
@@ -219,6 +241,8 @@ class NotifyService : Service() {
                 }
                 "ack", "resolved" -> {
                     val e = msg.getJSONObject("event")
+                    Store.setLastSeq(this, e.optLong("seq", 0))
+                    recordHistory(e)
                     active.remove(e.getString("key"))
                     val nm = getSystemService(NotificationManager::class.java)
                     nm.cancel(notifId(e.getString("key")))
@@ -228,6 +252,23 @@ class NotifyService : Service() {
         } catch (e: Exception) {
             Log.e(TAG, "handleMessage error", e)
         }
+    }
+
+    /** 已结束事件写入本地历史（最多 20 条，新→旧），供“最近已结束”展示与断线回看。 */
+    private fun recordHistory(e: JSONObject) {
+        val list = ArrayList<JSONObject>()
+        try {
+            val arr = JSONArray(Store.history(this))
+            for (i in 0 until arr.length()) list.add(arr.getJSONObject(i))
+        } catch (_: Exception) {}
+        list.removeAll {
+            it.optString("source") == e.optString("source") && it.optString("key") == e.optString("key")
+        }
+        list.add(0, e)
+        while (list.size > 20) list.removeAt(list.size - 1)
+        val out = JSONArray()
+        list.forEach { out.put(it) }
+        Store.setHistory(this, out.toString())
     }
 
     private fun reconcile() {

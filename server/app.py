@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -24,6 +24,8 @@ ESCALATE_STEPS = [int(x) for x in os.getenv("NOTIFIES_ESCALATE_STEPS", "10,20,30
 TICK = float(os.getenv("NOTIFIES_TICK", "2"))
 SESSION_TTL = int(os.getenv("NOTIFIES_SESSION_DAYS", "30")) * 86400
 DEVICE_TTL = int(os.getenv("NOTIFIES_DEVICE_DAYS", "90")) * 86400
+# 已结束（ack/resolved）事件保留天数，供面板回看与 App 断线补拉
+HISTORY_DAYS = int(os.getenv("NOTIFIES_HISTORY_DAYS", "14"))
 STATE_TTL = 600
 APP_CODE_TTL = 120
 
@@ -40,6 +42,7 @@ _conn.execute("""CREATE TABLE IF NOT EXISTS events (
     title TEXT NOT NULL, body TEXT, data TEXT,
     state TEXT NOT NULL DEFAULT 'active',
     escalate INTEGER NOT NULL DEFAULT 0,
+    seq INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, acked_at TEXT,
     ack_note TEXT,
     PRIMARY KEY (owner, source, key))""")
@@ -56,6 +59,7 @@ if "owner" not in _ev_cols:
         title TEXT NOT NULL, body TEXT, data TEXT,
         state TEXT NOT NULL DEFAULT 'active',
         escalate INTEGER NOT NULL DEFAULT 0,
+        seq INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, acked_at TEXT,
         ack_note TEXT,
         PRIMARY KEY (owner, source, key))""")
@@ -65,6 +69,10 @@ if "owner" not in _ev_cols:
         "SELECT 'legacy',source,key,severity,title,body,data,state,escalate,"
         "created_at,updated_at,acked_at,ack_note FROM events_old")
     _conn.execute("DROP TABLE events_old")
+# 旧库没有 seq 列（事件变更序号，供增量补拉）
+_ev_cols = {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}
+if "seq" not in _ev_cols:
+    _conn.execute("ALTER TABLE events ADD COLUMN seq INTEGER NOT NULL DEFAULT 0")
 _conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
     sid TEXT PRIMARY KEY, sub TEXT, username TEXT, name TEXT, email TEXT,
     id_token TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
@@ -92,6 +100,11 @@ def row2dict(r):
     d["badge"] = int(d["severity"] == "critical" and d["state"] == "active") or int(
         d["severity"] == "warn" and d["state"] == "active")
     return d
+
+
+def _next_seq() -> int:
+    """全局递增的事件变更序号；调用方需持有 _lock。"""
+    return _conn.execute("SELECT COALESCE(MAX(seq),0)+1 AS n FROM events").fetchone()["n"]
 
 
 class Hub:
@@ -135,8 +148,17 @@ class NotifyIn(BaseModel):
 
 async def escalator():
     """未确认的 critical 按阶梯升级，直到 ack/resolved。"""
+    last_cleanup = 0.0
     while True:
         await asyncio.sleep(TICK)
+        # 每小时清理超期的已结束事件，避免历史表无限增长
+        if time.time() - last_cleanup > 3600:
+            last_cleanup = time.time()
+            cutoff = (datetime.now(timezone.utc) - timedelta(days=HISTORY_DAYS)).isoformat()
+            with _lock:
+                _conn.execute(
+                    "DELETE FROM events WHERE state!='active' AND updated_at < ?", (cutoff,))
+                _conn.commit()
         with _lock:
             rows = _conn.execute(
                 "SELECT owner,source,key,escalate,created_at FROM events "
@@ -147,10 +169,11 @@ async def escalator():
             wanted = sum(age >= step for step in ESCALATE_STEPS)
             if wanted > r["escalate"] and r["escalate"] < len(ESCALATE_STEPS):
                 with _lock:
+                    seq = _next_seq()
                     _conn.execute(
-                        "UPDATE events SET escalate=?, updated_at=? "
+                        "UPDATE events SET escalate=?, updated_at=?, seq=? "
                         "WHERE owner=? AND source=? AND key=?",
-                        (wanted, now(), r["owner"], r["source"], r["key"]))
+                        (wanted, now(), seq, r["owner"], r["source"], r["key"]))
                     _conn.commit()
                     updated = _conn.execute(
                         "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
@@ -469,24 +492,26 @@ async def notify(n: NotifyIn, user: dict = Depends(require_user)):
             return JSONResponse({"error": "无法识别用户"}, status_code=403)
     ts = now()
     with _lock:
+        seq = _next_seq()
         old = _conn.execute(
             "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
             (owner, n.source, n.key)).fetchone()
         if old and old["state"] == "active":
             # 同一 key 更新：保留创建时间与升级进度，刷新描述
             _conn.execute(
-                "UPDATE events SET title=?,body=?,data=?,updated_at=? "
+                "UPDATE events SET title=?,body=?,data=?,updated_at=?,seq=? "
                 "WHERE owner=? AND source=? AND key=?",
-                (n.title, n.body, json.dumps(n.data), ts, owner, n.source, n.key))
+                (n.title, n.body, json.dumps(n.data), ts, seq, owner, n.source, n.key))
             kind = "update"
         else:
             # 新建或已结束的 key 重新激活：重置升级进度
             _conn.execute(
                 "INSERT OR REPLACE INTO events"
-                "(owner,source,key,severity,title,body,data,state,escalate,"
+                "(owner,source,key,severity,title,body,data,state,escalate,seq,"
                 "created_at,updated_at,acked_at,ack_note) "
-                "VALUES (?,?,?,?,?,?,?,'active',0,?,?,NULL,NULL)",
-                (owner, n.source, n.key, n.severity, n.title, n.body, json.dumps(n.data), ts, ts))
+                "VALUES (?,?,?,?,?,?,?,'active',0,?,?,?,NULL,NULL)",
+                (owner, n.source, n.key, n.severity, n.title, n.body, json.dumps(n.data),
+                 seq, ts, ts))
             kind = "new"
         _conn.commit()
         row = _conn.execute(
@@ -502,10 +527,11 @@ async def ack(body: dict, user: dict = Depends(require_personal_user)):
     note = (body.get("note") or "").strip()
     ts = now()
     with _lock:
+        seq = _next_seq()
         _conn.execute(
-            "UPDATE events SET state='ack',acked_at=?,updated_at=?,ack_note=? "
+            "UPDATE events SET state='ack',acked_at=?,updated_at=?,ack_note=?,seq=? "
             "WHERE owner=? AND source=? AND key=? AND state='active'",
-            (ts, ts, note, owner, source, key))
+            (ts, ts, note, seq, owner, source, key))
         _conn.commit()
         row = _conn.execute(
             "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
@@ -521,10 +547,11 @@ async def resolved(body: dict, user: dict = Depends(require_personal_user)):
     owner, source, key = user["sub"], body.get("source", "test"), body.get("key")
     ts = now()
     with _lock:
+        seq = _next_seq()
         _conn.execute(
-            "UPDATE events SET state='resolved',updated_at=? "
+            "UPDATE events SET state='resolved',updated_at=?,seq=? "
             "WHERE owner=? AND source=? AND key=? AND state='active'",
-            (ts, owner, source, key))
+            (ts, seq, owner, source, key))
         _conn.commit()
         row = _conn.execute(
             "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
@@ -536,10 +563,16 @@ async def resolved(body: dict, user: dict = Depends(require_personal_user)):
 
 
 @app.get("/api/events")
-async def events(state: str | None = None, user: dict = Depends(require_personal_user)):
+async def events(state: str | None = None, since: int | None = None,
+                 user: dict = Depends(require_personal_user)):
     owner = user["sub"]
     with _lock:
-        if state:
+        if since is not None:
+            # 增量：自 since 之后的全部变更（含已 ack/resolved），供客户端补拉
+            rows = _conn.execute(
+                "SELECT * FROM events WHERE owner=? AND seq>? ORDER BY seq ASC",
+                (owner, since)).fetchall()
+        elif state:
             rows = _conn.execute(
                 "SELECT * FROM events WHERE owner=? AND state=? ORDER BY created_at DESC",
                 (owner, state)).fetchall()
@@ -563,7 +596,7 @@ async def stats(user: dict = Depends(require_personal_user)):
 
 
 @app.websocket("/ws")
-async def ws_endpoint(ws: WebSocket):
+async def ws_endpoint(ws: WebSocket, since: int | None = None):
     user = _resolve_user(ws.cookies, ws.headers.get("authorization"))
     if not user or user.get("service") or not user.get("sub"):
         await ws.close(code=4401)
@@ -575,7 +608,20 @@ async def ws_endpoint(ws: WebSocket):
             rows = _conn.execute(
                 "SELECT * FROM events WHERE owner=? AND state='active' ORDER BY created_at",
                 (owner,)).fetchall()
-        await ws.send_json({"type": "snapshot", "events": [row2dict(r) for r in rows]})
+            max_seq = _conn.execute(
+                "SELECT COALESCE(MAX(seq),0) AS n FROM events WHERE owner=?", (owner,)).fetchone()["n"]
+            # 带 since 重连：补发断线期间错过的全部变更（含 ack/resolved），避免划走即丢
+            missed = []
+            if since is not None and since < max_seq:
+                missed = _conn.execute(
+                    "SELECT * FROM events WHERE owner=? AND seq>? ORDER BY seq ASC",
+                    (owner, since)).fetchall()
+        await ws.send_json({"type": "snapshot", "seq": max_seq,
+                            "has_history": bool(missed),
+                            "events": [row2dict(r) for r in rows]})
+        if missed:
+            await ws.send_json({"type": "history",
+                                "events": [row2dict(r) for r in missed]})
         while True:
             await ws.receive_text()  # 客户端心跳/占位；下行广播为主
     except WebSocketDisconnect:

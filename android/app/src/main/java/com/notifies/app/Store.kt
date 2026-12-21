@@ -13,6 +13,8 @@ object Store {
     private const val K_SALT = "id_salt"
     private const val K_TOKEN = "device_token"
     private const val K_USER = "user_name"
+    private const val K_HISTORY = "history"
+    private const val K_SEQ = "last_seq"
 
     fun server(ctx: Context): String =
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_SERVER, "") ?: ""
@@ -28,6 +30,26 @@ object Store {
     fun setEvents(ctx: Context, json: String) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString(K_EVENTS, json).apply()
+    }
+
+    /** 最近已结束（ack/resolved）事件 JSON 数组（最多 20 条），供“最近已结束”与断线回看。 */
+    fun history(ctx: Context): String =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_HISTORY, "[]") ?: "[]"
+
+    fun setHistory(ctx: Context, json: String) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putString(K_HISTORY, json).apply()
+    }
+
+    /** 已处理到的事件变更序号（WS 重连带 since 补拉断线期间错过的变更）。 */
+    fun lastSeq(ctx: Context): Long =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getLong(K_SEQ, 0L)
+
+    fun setLastSeq(ctx: Context, seq: Long) {
+        if (seq > lastSeq(ctx)) {
+            ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+                .putLong(K_SEQ, seq).apply()
+        }
     }
 
     /** 诊断：累计收到的下行消息帧数 */
@@ -71,7 +93,7 @@ object Store {
 
     fun clearAuth(ctx: Context) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
-            .remove(K_TOKEN).remove(K_USER).apply()
+            .remove(K_TOKEN).remove(K_USER).remove(K_HISTORY).remove(K_SEQ).apply()
     }
 
     /** 通知 id 偏移：换一个 id 等于发出一条“新通知”，用于让 HyperOS 重新计入未读角标。 */

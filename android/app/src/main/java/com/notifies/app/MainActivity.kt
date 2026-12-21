@@ -359,6 +359,7 @@ class MainActivity : Activity() {
             appendLine("loggedIn=${Auth.isLoggedIn(this@MainActivity)} user=${Store.userName(this@MainActivity)}")
             appendLine("criticalCount=${Store.criticalCount(this@MainActivity)}")
             appendLine("events(${ev.length()})=$ev")
+            appendLine("lastSeq=${Store.lastSeq(this@MainActivity)} history=${try { JSONArray(Store.history(this@MainActivity)).length() } catch (_: Exception) { 0 }}")
             appendLine("received=${Store.received(this@MainActivity)}")
             appendLine("alarm=${Store.alarmState(this@MainActivity)}")
             appendLine("channelShowBadge=$canBadge")
@@ -430,41 +431,80 @@ class MainActivity : Activity() {
                 setTextColor(cMuted)
                 setPadding(0, 24, 0, 0)
             })
-            return
+        } else {
+            for (e in items) {
+                val key = e.optString("key")
+                val sev = e.optString("severity")
+                val title = e.optString("title")
+                val body = e.optString("body")
+                val esc = e.optInt("escalate", 0)
+                val label = TextView(this).apply {
+                    val tag = if (sev == "critical") "[紧急]" else "[警告]"
+                    text = "$tag $title" + (if (esc > 0) "  ⚠升级×$esc" else "") +
+                           (if (body.isNotBlank()) "\n$body" else "")
+                    textSize = 14f
+                    setTextColor(cTitle)
+                    setPadding(0, 16, 0, 4)
+                }
+                val btn = Button(this).apply {
+                    text = "确认并填写说明"
+                    isAllCaps = false
+                }
+                btn.setOnClickListener { showAckDialog(key, title) }
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, 4, 0, 12)
+                }
+                card.addView(label); card.addView(btn)
+                pendingBox.addView(card)
+            }
+            // 从通知栏点击某条确认时，自动弹出该条应答框
+            if (!pendingFocusHandled && pendingFocusKey != null) {
+                pendingFocusHandled = true
+                items.firstOrNull { it.optString("key") == pendingFocusKey }?.let {
+                    showAckDialog(it.optString("key"), it.optString("title"))
+                }
+            }
         }
-        for (e in items) {
-            val key = e.optString("key")
-            val sev = e.optString("severity")
-            val title = e.optString("title")
-            val body = e.optString("body")
-            val esc = e.optInt("escalate", 0)
-            val label = TextView(this).apply {
-                val tag = if (sev == "critical") "[紧急]" else "[警告]"
-                text = "$tag $title" + (if (esc > 0) "  ⚠升级×$esc" else "") +
-                       (if (body.isNotBlank()) "\n$body" else "")
-                textSize = 14f
-                setTextColor(cTitle)
-                setPadding(0, 16, 0, 4)
+        renderHistory()
+    }
+
+    /** 最近已结束（ack/resolved）事件：淡色列表，供断线/错过后回看，不参与角标与响铃。 */
+    private fun renderHistory() {
+        val arr = try { JSONArray(Store.history(this)) } catch (_: Exception) { JSONArray() }
+        if (arr.length() == 0) return
+        pendingBox.addView(TextView(this).apply {
+            text = "最近已结束"
+            textSize = 12f
+            setTextColor(cMuted)
+            setPadding(0, 28, 0, 4)
+        })
+        val n = minOf(arr.length(), 10)
+        for (i in 0 until n) {
+            val e = arr.optJSONObject(i) ?: continue
+            val st = if (e.optString("state") == "ack") "已确认" else "已恢复"
+            val sev = when (e.optString("severity")) {
+                "critical" -> "[紧急]"; "warn" -> "[警告]"; else -> "[信息]"
             }
-            val btn = Button(this).apply {
-                text = "确认并填写说明"
-                isAllCaps = false
-            }
-            btn.setOnClickListener { showAckDialog(key, title) }
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, 4, 0, 12)
-            }
-            card.addView(label); card.addView(btn)
-            pendingBox.addView(card)
+            val t = fmtTime(e.optString("acked_at").ifBlank { e.optString("updated_at") })
+            pendingBox.addView(TextView(this).apply {
+                text = "$st $sev ${e.optString("title")}" + (if (t.isNotBlank()) "  ·  $t" else "")
+                textSize = 12f
+                setTextColor(cMuted)
+                setPadding(0, 6, 0, 6)
+            })
         }
-        // 从通知栏点击某条确认时，自动弹出该条应答框
-        if (!pendingFocusHandled && pendingFocusKey != null) {
-            pendingFocusHandled = true
-            items.firstOrNull { it.optString("key") == pendingFocusKey }?.let {
-                showAckDialog(it.optString("key"), it.optString("title"))
-            }
-        }
+    }
+
+    /** ISO(UTC) 时间转本地「MM-dd HH:mm」。 */
+    private fun fmtTime(iso: String): String {
+        if (iso.length < 19) return ""
+        return try {
+            val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US)
+            sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+            val d = sdf.parse(iso.substring(0, 19)) ?: return ""
+            java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US).format(d)
+        } catch (_: Exception) { "" }
     }
 
     private fun showAckDialog(key: String, title: String) {

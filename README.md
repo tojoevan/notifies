@@ -82,10 +82,10 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | POST | `/api/notify` | 发送事件：`source,key,severity,title,body,data`（服务令牌另需 `owner`）；同用户同 `source+key` 更新不新建 |
 | POST | `/api/ack` | 确认自己的事件：`{source,key,note}` |
 | POST | `/api/resolved` | 恢复自己的事件：`{source,key}` |
-| GET | `/api/events?state=active` | 自己的事件列表 |
+| GET | `/api/events?state=active` | 自己的事件列表；带 `?since=<seq>` 返回该序号之后的全部变更（含已 ack/resolved），供断线补拉 |
 | GET | `/api/stats` | 自己的 `{badge, critical}` 角标统计 |
 | GET | `/api/apk` / `/download` | 最新 APK 信息 / 下载 |
-| WS | `/ws` | 只推送自己的 new/update/escalate/ack/resolved/snapshot |
+| WS | `/ws?since=<seq>` | 只推送自己的 new/update/escalate/ack/resolved/snapshot；带 `since` 重连时在 snapshot 后补发 `history`（断线期间错过的全部变更，含已结束） |
 
 ### 服务端环境变量
 
@@ -95,6 +95,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | `OIDC_ISSUER` | `https://auth.study3d.com` |
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | auth 后台为 notifies 创建的应用凭证 |
 | `NOTIFIES_SESSION_DAYS` / `NOTIFIES_DEVICE_DAYS` | 浏览器会话 / App 设备令牌有效期（默认 30 / 90 天） |
+| `NOTIFIES_HISTORY_DAYS` | 已结束（ack/resolved）事件保留天数（默认 14），超期自动清理 |
 
 缺失 OIDC 配置时服务端拒绝所有请求（fail closed）。App 登录过期后会收到「notifies 登录已过期」提示，重新登录即可。
 
