@@ -93,7 +93,7 @@ object Notif {
             Notification.Builder(ctx, channel)
         else Notification.Builder(ctx)
 
-        builder.setSmallIcon(R.drawable.ic_launcher)
+        builder.setSmallIcon(R.drawable.ic_stat_notify)
             .setContentTitle(displayTitle)
             .setContentText(body)
             .setNumber(badge)

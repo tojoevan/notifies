@@ -717,9 +717,26 @@ async def download(user: dict = Depends(require_personal_user)):
                         media_type="application/vnd.android.package-archive")
 
 
+STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon_ico():
+    return FileResponse(os.path.join(STATIC_DIR, "favicon.ico"), media_type="image/x-icon")
+
+
+@app.get("/favicon.svg", include_in_schema=False)
+async def favicon_svg():
+    return FileResponse(os.path.join(STATIC_DIR, "favicon.svg"), media_type="image/svg+xml")
+
+
+@app.get("/apple-touch-icon.png", include_in_schema=False)
+async def apple_touch_icon():
+    return FileResponse(os.path.join(STATIC_DIR, "apple-touch-icon.png"), media_type="image/png")
+
+
 @app.get("/")
 async def index(request: Request):
-    static_dir = os.path.join(os.path.dirname(__file__), "static")
     if not _resolve_user(request.cookies, request.headers.get("authorization")):
-        return FileResponse(os.path.join(static_dir, "home.html"))
-    return FileResponse(os.path.join(static_dir, "index.html"))
+        return FileResponse(os.path.join(STATIC_DIR, "home.html"))
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
