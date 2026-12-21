@@ -11,11 +11,13 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -36,6 +38,7 @@ class NotifyService : Service() {
         const val ACTION_ACK = "com.notifies.ACK"
         const val ACTION_STOP_ALARM = "com.notifies.STOP_ALARM"
         const val ACTION_RESTORE = "com.notifies.RESTORE"
+        const val ACTION_HTTP = "com.notifies.HTTP"
         const val BROADCAST_STATE = "com.notifies.STATE"
 
         @Volatile var instance: NotifyService? = null
@@ -112,6 +115,14 @@ class NotifyService : Service() {
                 ack(it, intent.getStringExtra("note") ?: "")
             }
             ACTION_STOP_ALARM -> markViewed()
+            ACTION_HTTP -> {
+                runHttpAction(
+                    intent.getStringExtra("label") ?: "",
+                    intent.getStringExtra("url") ?: "",
+                    intent.getStringExtra("method") ?: "GET",
+                    intent.getStringExtra("body") ?: ""
+                )
+            }
             ACTION_RESTORE -> {
                 if (suppressRestore) return START_STICKY
                 val key = intent.getStringExtra("key")
@@ -326,6 +337,27 @@ class NotifyService : Service() {
             this, key.hashCode(), ackIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
+        // 点击通知：配置了 click_url 则打开链接，否则打开 App 定位到该条消息
+        val clickUrl = e.optString("click_url")
+        val contentPi = if (clickUrl.startsWith("http://") || clickUrl.startsWith("https://")) {
+            val view = Intent(Intent.ACTION_VIEW, Uri.parse(clickUrl)).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            PendingIntent.getActivity(
+                this, key.hashCode() xor 0x1111, view,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        } else {
+            val open = Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("open_pending", true)
+                putExtra("focus_key", key)
+            }
+            PendingIntent.getActivity(
+                this, key.hashCode() xor 0x2222, open,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        }
+
         // 用户手动划掉通知但消息还未确认：触发重建，保证角标只在确认后才撤销
         val delIntent = Intent(this, NotifyService::class.java).apply {
             action = ACTION_RESTORE
@@ -348,10 +380,67 @@ class NotifyService : Service() {
             .setOnlyAlertOnce(true) // 同一条消息更新/重建只响一次，不再反复弹横幅
             .setAutoCancel(sev != "critical")
             .setDeleteIntent(delPi)
-            .addAction(android.R.drawable.ic_menu_save, "确认", pi)
+            .setContentIntent(contentPi)
+
+        // 自定义动作按钮（最多 2 个，加上固定的「确认」共 3 个，Android 通知栏上限）
+        val acts = e.optJSONArray("actions") ?: JSONArray()
+        for (i in 0 until minOf(acts.length(), 2)) {
+            val a = acts.optJSONObject(i) ?: continue
+            val label = a.optString("label")
+            val url = a.optString("url")
+            if (label.isBlank() || !(url.startsWith("http://") || url.startsWith("https://"))) continue
+            val actPi = if (a.optString("action") == "http") {
+                val req = Intent(this, NotifyService::class.java).apply {
+                    action = ACTION_HTTP
+                    putExtra("label", label)
+                    putExtra("url", url)
+                    putExtra("method", a.optString("method", "GET"))
+                    putExtra("body", a.optString("body", ""))
+                }
+                PendingIntent.getService(
+                    this, key.hashCode() xor (0x3000 + i), req,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            } else {
+                val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addCategory(Intent.CATEGORY_BROWSABLE)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                PendingIntent.getActivity(
+                    this, key.hashCode() xor (0x4000 + i), view,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            }
+            builder.addAction(android.R.drawable.ic_menu_share, label, actPi)
+        }
+        builder.addAction(android.R.drawable.ic_menu_save, "确认", pi)
 
         getSystemService(NotificationManager::class.java)
             .notify(notifId(key), builder.build())
+    }
+
+    /** 执行通知按钮的 HTTP 动作（GET/POST 等），结果用 Toast 提示。 */
+    private fun runHttpAction(label: String, url: String, method: String, body: String) {
+        if (!(url.startsWith("http://") || url.startsWith("https://"))) return
+        Thread {
+            val ok = try {
+                val b = Request.Builder().url(url)
+                val m = method.uppercase()
+                if (m == "GET") b.get()
+                else b.method(m, if (body.isBlank()) "".toRequestBody(null)
+                    else body.toRequestBody("application/json".toMediaType()))
+                val resp = OkHttpClient().newCall(b.build()).execute()
+                val good = resp.isSuccessful
+                resp.close()
+                good
+            } catch (e: Exception) {
+                Log.w(TAG, "http action failed: ${e.message}")
+                false
+            }
+            main.post {
+                try {
+                    Toast.makeText(this, if (ok) "已执行：$label" else "执行失败：$label", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {}
+            }
+        }.start()
     }
 
     private fun startAlarm() {

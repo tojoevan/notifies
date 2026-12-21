@@ -60,6 +60,20 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
   -d '{"source":"workbench","key":"gxy66-offline","severity":"critical","title":"GXY_66 离线"}'
 ```
 
+- **点击跳转与动作按钮**：`click_url` 为点击通知打开的链接（App 未配置时点击打开 App 并定位到该条）；`actions` 为按钮数组，`{"label":"打开日志","url":"https://..."}` 打开链接，带 `method`（GET/POST/PUT/DELETE，可配 `body` 文本）则在后台发送 HTTP 请求：
+
+```json
+{
+  "source": "workbench", "key": "gxy66-offline", "severity": "critical",
+  "title": "GXY_66 离线", "body": "已离线 3 分钟",
+  "click_url": "https://monitor.example.com/host/gxy66",
+  "actions": [
+    {"label": "查看监控", "url": "https://monitor.example.com/host/gxy66"},
+    {"label": "重启服务", "url": "https://ops.example.com/restart", "method": "POST", "body": "{}"}
+  ]
+}
+```
+
 - **服务令牌（`client_credentials`）**：不归属任何用户，只能用于 `/api/notify`，且必须显式传 `owner`（目标用户的 Study3D ID `sub`），其余接口一律 403。适合极少数系统级场景，日常推送用个人推送令牌即可。
 
 ```bash
@@ -79,7 +93,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | GET | `/api/me` | 当前登录用户（含 `via`: session/device/push/access，`service`） |
 | GET | `/auth/login` `/auth/logout` | 浏览器登录 / 退出（RP 注销） |
 | GET/POST/DELETE | `/api/push-token` | 查看推送令牌状态 / 生成或重置 / 撤销 |
-| POST | `/api/notify` | 发送事件：`source,key,severity,title,body,data`（服务令牌另需 `owner`）；同用户同 `source+key` 更新不新建 |
+| POST | `/api/notify` | 发送事件：`source,key,severity,title,body,data`，可选 `click_url`（点击通知打开链接）与 `actions`（动作按钮，最多 3 项，App 显示前 2 项 + 确认）；服务令牌另需 `owner`；同用户同 `source+key` 更新不新建 |
 | POST | `/api/ack` | 确认自己的事件：`{source,key,note}` |
 | POST | `/api/resolved` | 恢复自己的事件：`{source,key}` |
 | GET | `/api/events?state=active` | 自己的事件列表；带 `?since=<seq>` 返回该序号之后的全部变更（含已 ack/resolved），供断线补拉 |

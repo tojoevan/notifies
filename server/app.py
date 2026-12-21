@@ -44,7 +44,7 @@ _conn.execute("""CREATE TABLE IF NOT EXISTS events (
     escalate INTEGER NOT NULL DEFAULT 0,
     seq INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, acked_at TEXT,
-    ack_note TEXT,
+    ack_note TEXT, click_url TEXT, actions TEXT,
     PRIMARY KEY (owner, source, key))""")
 # 旧库迁移：缺列则补（SQLite ADD COLUMN 幂等保护）
 _ev_cols = {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}
@@ -61,7 +61,7 @@ if "owner" not in _ev_cols:
         escalate INTEGER NOT NULL DEFAULT 0,
         seq INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, acked_at TEXT,
-        ack_note TEXT,
+        ack_note TEXT, click_url TEXT, actions TEXT,
         PRIMARY KEY (owner, source, key))""")
     _conn.execute(
         "INSERT INTO events(owner,source,key,severity,title,body,data,state,escalate,"
@@ -73,6 +73,11 @@ if "owner" not in _ev_cols:
 _ev_cols = {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}
 if "seq" not in _ev_cols:
     _conn.execute("ALTER TABLE events ADD COLUMN seq INTEGER NOT NULL DEFAULT 0")
+# 旧库没有 click_url / actions（点击跳转与动作按钮）
+if "click_url" not in _ev_cols:
+    _conn.execute("ALTER TABLE events ADD COLUMN click_url TEXT")
+if "actions" not in _ev_cols:
+    _conn.execute("ALTER TABLE events ADD COLUMN actions TEXT")
 _conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
     sid TEXT PRIMARY KEY, sub TEXT, username TEXT, name TEXT, email TEXT,
     id_token TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
@@ -99,6 +104,11 @@ def row2dict(r):
     d = dict(r)
     d["badge"] = int(d["severity"] == "critical" and d["state"] == "active") or int(
         d["severity"] == "warn" and d["state"] == "active")
+    d["click_url"] = d.get("click_url") or ""
+    try:
+        d["actions"] = json.loads(d.get("actions") or "[]")
+    except Exception:
+        d["actions"] = []
     return d
 
 
@@ -142,8 +152,37 @@ class NotifyIn(BaseModel):
     title: str
     body: str = ""
     data: dict = {}
+    # 点击通知打开的外部链接（http/https），以及最多 3 个通知动作按钮
+    click_url: str = ""
+    actions: list[dict] = []
     # 仅服务令牌（client_credentials）需要显式指定归属用户 sub；用户令牌忽略该字段
     owner: str | None = None
+
+
+def _is_http_url(u: str) -> bool:
+    return u.startswith("http://") or u.startswith("https://")
+
+
+def _normalize_actions(items) -> list[dict]:
+    out = []
+    for it in (items or []):
+        if len(out) >= 3:
+            break
+        if not isinstance(it, dict):
+            continue
+        label = str(it.get("label") or "").strip()[:20]
+        url = str(it.get("url") or "").strip()
+        if not label or not _is_http_url(url):
+            continue
+        method = str(it.get("method") or "").strip().upper()
+        if method in ("GET", "POST", "PUT", "DELETE"):
+            act = {"label": label, "url": url, "method": method, "action": "http"}
+            if method != "GET" and it.get("body") is not None:
+                act["body"] = str(it.get("body"))[:2000]
+        else:
+            act = {"label": label, "url": url, "action": "view"}
+        out.append(act)
+    return out
 
 
 async def escalator():
@@ -482,6 +521,10 @@ async def push_token_delete(user: dict = Depends(require_personal_user)):
 async def notify(n: NotifyIn, user: dict = Depends(require_user)):
     if n.severity not in SEVERITIES:
         return JSONResponse({"error": "bad severity"}, status_code=400)
+    click_url = (n.click_url or "").strip()
+    if click_url and not _is_http_url(click_url):
+        return JSONResponse({"error": "click_url 需以 http:// 或 https:// 开头"}, status_code=400)
+    actions = _normalize_actions(n.actions)
     if user.get("service"):
         owner = (n.owner or "").strip()
         if not owner:
@@ -499,19 +542,20 @@ async def notify(n: NotifyIn, user: dict = Depends(require_user)):
         if old and old["state"] == "active":
             # 同一 key 更新：保留创建时间与升级进度，刷新描述
             _conn.execute(
-                "UPDATE events SET title=?,body=?,data=?,updated_at=?,seq=? "
+                "UPDATE events SET title=?,body=?,data=?,click_url=?,actions=?,updated_at=?,seq=? "
                 "WHERE owner=? AND source=? AND key=?",
-                (n.title, n.body, json.dumps(n.data), ts, seq, owner, n.source, n.key))
+                (n.title, n.body, json.dumps(n.data), click_url, json.dumps(actions, ensure_ascii=False),
+                 ts, seq, owner, n.source, n.key))
             kind = "update"
         else:
             # 新建或已结束的 key 重新激活：重置升级进度
             _conn.execute(
                 "INSERT OR REPLACE INTO events"
-                "(owner,source,key,severity,title,body,data,state,escalate,seq,"
+                "(owner,source,key,severity,title,body,data,click_url,actions,state,escalate,seq,"
                 "created_at,updated_at,acked_at,ack_note) "
-                "VALUES (?,?,?,?,?,?,?,'active',0,?,?,?,NULL,NULL)",
+                "VALUES (?,?,?,?,?,?,?,?,?,'active',0,?,?,?,NULL,NULL)",
                 (owner, n.source, n.key, n.severity, n.title, n.body, json.dumps(n.data),
-                 seq, ts, ts))
+                 click_url, json.dumps(actions, ensure_ascii=False), seq, ts, ts))
             kind = "new"
         _conn.commit()
         row = _conn.execute(
