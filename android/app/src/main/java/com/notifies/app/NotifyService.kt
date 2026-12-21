@@ -144,6 +144,7 @@ class NotifyService : Service() {
         }
         Store.setEvents(this, arr.toString())
         Store.setBadge(this, critical)
+        Badge.setHyperOs(this, critical)
         // Critical 响铃控制：有未确认 critical 才响
         if (critical > 0) startAlarm() else stopAlarm()
         // 直接刷新 widget（绕开广播在后台的限制）

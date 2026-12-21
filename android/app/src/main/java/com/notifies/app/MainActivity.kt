@@ -3,6 +3,7 @@ package com.notifies.app
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -157,8 +158,10 @@ class MainActivity : Activity() {
         val s = Store.server(this)
         val ev = try { JSONArray(Store.events(this)) } catch (_: Exception) { JSONArray() }
         val sevs = (0 until ev.length()).mapNotNull { ev.optJSONObject(it)?.optString("severity") }
+        val nm = getSystemService(NotificationManager::class.java)
+        val canBadge = nm.getNotificationChannel(NotifyService.CH_CRITICAL)?.canShowBadge()
         status.text = if (s.isBlank()) "状态：未配置服务器"
-        else "服务器：$s\n待确认角标：${Store.criticalCount(this)}（事件数 ${ev.length()}，severity=$sevs）\n已收消息帧：${Store.received(this)}\n响铃：${Store.alarmState(this)}"
+        else "服务器：$s\n待确认角标：${Store.criticalCount(this)}（事件数 ${ev.length()}，severity=$sevs）\n已收消息帧：${Store.received(this)}\n响铃：${Store.alarmState(this)}\n系统渠道角标开关：$canBadge"
     }
 
     /** 从本地缓存渲染待确认消息列表；critical 优先、升级次数高优先。 */
