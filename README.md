@@ -48,11 +48,19 @@ cd android
 
 ## 接口
 
-所有接口都需要认证（**Study3D ID** `https://auth.study3d.com` OIDC）。三种凭证任一有效即可：
+所有接口都需要认证（**Study3D ID** `https://auth.study3d.com` OIDC）。**数据按账号隔离**：事件归属到用户 `sub`，只能看到/确认/接收自己的事件，WS 也只推自己的。
 
-- **浏览器会话 Cookie**：打开 `https://notifies.study3d.com/` 会自动跳转 Study3D ID 登录，任何 Study3D ID 用户均可登录；测试面板同源携带。
-- **App 设备令牌**：App 内点登录走系统浏览器 OIDC，回调 `notifies://auth/callback` 后换取 `nt_...` 令牌，后续 WS/ack/下载带 `Authorization: Bearer <token>`。
-- **服务间调用（脚本/workbench）**：用 auth 的 `client_credentials` 换 access token：
+- **浏览器会话 Cookie**：打开 `https://notifies.study3d.com/` 会自动跳转 Study3D ID 登录，任何 Study3D ID 用户均可登录；测试面板同源携带，面板里可生成「我的推送令牌」。
+- **App 设备令牌**：App 内点登录走系统浏览器 OIDC，回调 `notifies://auth/callback` 后换取 `nt_...` 令牌，后续 WS/ack/下载带 `Authorization: Bearer <token>`；App 登录哪个账号就只收哪个账号的事件。
+- **个人推送令牌（推荐给脚本/workbench）**：面板「我的推送令牌」生成 `npt_...`，重置即旧令牌失效；用它推送的事件自动归属当前用户：
+
+```bash
+curl -s -X POST https://notifies.study3d.com/api/notify \
+  -H "Authorization: Bearer npt_xxx" -H 'Content-Type: application/json' \
+  -d '{"source":"workbench","key":"gxy66-offline","severity":"critical","title":"GXY_66 离线"}'
+```
+
+- **服务令牌（`client_credentials`）**：不归属任何用户，只能用于 `/api/notify`，且必须显式传 `owner`（目标用户的 Study3D ID `sub`），其余接口一律 403。适合极少数系统级场景，日常推送用个人推送令牌即可。
 
 ```bash
 TOKEN=$(curl -s -X POST https://auth.study3d.com/oauth/token \
@@ -61,22 +69,23 @@ TOKEN=$(curl -s -X POST https://auth.study3d.com/oauth/token \
 
 curl -s -X POST https://notifies.study3d.com/api/notify \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"source":"workbench","key":"gxy66-offline","severity":"critical","title":"GXY_66 离线"}'
+  -d '{"owner":"<目标用户 sub>","source":"workbench","key":"gxy66-offline","severity":"critical","title":"GXY_66 离线"}'
 ```
 
 接口（全部需鉴权，未登录 401 / WS 握手 403）：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/me` | 当前登录用户 |
+| GET | `/api/me` | 当前登录用户（含 `via`: session/device/push/access，`service`） |
 | GET | `/auth/login` `/auth/logout` | 浏览器登录 / 退出（RP 注销） |
-| POST | `/api/notify` | 发送事件：`source,key,severity,title,body,data`；同 `source+key` 更新不新建 |
-| POST | `/api/ack` | 确认：`{source,key,note}` |
-| POST | `/api/resolved` | 恢复：`{source,key}` |
-| GET | `/api/events?state=active` | 事件列表 |
-| GET | `/api/stats` | `{badge, critical}` 角标统计 |
+| GET/POST/DELETE | `/api/push-token` | 查看推送令牌状态 / 生成或重置 / 撤销 |
+| POST | `/api/notify` | 发送事件：`source,key,severity,title,body,data`（服务令牌另需 `owner`）；同用户同 `source+key` 更新不新建 |
+| POST | `/api/ack` | 确认自己的事件：`{source,key,note}` |
+| POST | `/api/resolved` | 恢复自己的事件：`{source,key}` |
+| GET | `/api/events?state=active` | 自己的事件列表 |
+| GET | `/api/stats` | 自己的 `{badge, critical}` 角标统计 |
 | GET | `/api/apk` / `/download` | 最新 APK 信息 / 下载 |
-| WS | `/ws` | 实时推送 new/update/escalate/ack/resolved/snapshot |
+| WS | `/ws` | 只推送自己的 new/update/escalate/ack/resolved/snapshot |
 
 ### 服务端环境变量
 

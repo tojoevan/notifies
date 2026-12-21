@@ -1,4 +1,4 @@
-"""notifies 服务端：分级 + key 去重 + 确认 + 未确认升级 + WebSocket 广播 + Study3D ID 鉴权。"""
+"""notifies 服务端：分级 + key 去重 + 确认 + 未确认升级 + WebSocket 广播 + Study3D ID 鉴权 + 多用户隔离。"""
 import asyncio
 import hashlib
 import json
@@ -35,16 +35,36 @@ _lock = threading.Lock()
 _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 _conn.row_factory = sqlite3.Row
 _conn.execute("""CREATE TABLE IF NOT EXISTS events (
+    owner TEXT NOT NULL DEFAULT 'legacy',
     source TEXT NOT NULL, key TEXT NOT NULL, severity TEXT NOT NULL,
     title TEXT NOT NULL, body TEXT, data TEXT,
     state TEXT NOT NULL DEFAULT 'active',
     escalate INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, acked_at TEXT,
     ack_note TEXT,
-    PRIMARY KEY (source, key))""")
+    PRIMARY KEY (owner, source, key))""")
 # 旧库迁移：缺列则补（SQLite ADD COLUMN 幂等保护）
-if "ack_note" not in {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}:
+_ev_cols = {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}
+if "ack_note" not in _ev_cols:
     _conn.execute("ALTER TABLE events ADD COLUMN ack_note TEXT")
+# 旧库没有 owner 列：重建表并把历史事件归到 legacy（不展示给任何用户）
+if "owner" not in _ev_cols:
+    _conn.execute("ALTER TABLE events RENAME TO events_old")
+    _conn.execute("""CREATE TABLE events (
+        owner TEXT NOT NULL DEFAULT 'legacy',
+        source TEXT NOT NULL, key TEXT NOT NULL, severity TEXT NOT NULL,
+        title TEXT NOT NULL, body TEXT, data TEXT,
+        state TEXT NOT NULL DEFAULT 'active',
+        escalate INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL, updated_at TEXT NOT NULL, acked_at TEXT,
+        ack_note TEXT,
+        PRIMARY KEY (owner, source, key))""")
+    _conn.execute(
+        "INSERT INTO events(owner,source,key,severity,title,body,data,state,escalate,"
+        "created_at,updated_at,acked_at,ack_note) "
+        "SELECT 'legacy',source,key,severity,title,body,data,state,escalate,"
+        "created_at,updated_at,acked_at,ack_note FROM events_old")
+    _conn.execute("DROP TABLE events_old")
 _conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
     sid TEXT PRIMARY KEY, sub TEXT, username TEXT, name TEXT, email TEXT,
     id_token TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
@@ -57,6 +77,9 @@ _conn.execute("""CREATE TABLE IF NOT EXISTS app_codes (
 _conn.execute("""CREATE TABLE IF NOT EXISTS device_tokens (
     token_hash TEXT PRIMARY KEY, sub TEXT, username TEXT, name TEXT, email TEXT,
     created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
+_conn.execute("""CREATE TABLE IF NOT EXISTS push_tokens (
+    token_hash TEXT PRIMARY KEY, sub TEXT NOT NULL, username TEXT, name TEXT, email TEXT,
+    created_at REAL NOT NULL, last_used_at REAL)""")
 _conn.commit()
 
 
@@ -72,26 +95,28 @@ def row2dict(r):
 
 
 class Hub:
-    """WebSocket 连接池 + 广播。"""
+    """WebSocket 连接池 + 按用户（owner）定向广播。"""
     def __init__(self):
-        self.clients: set[WebSocket] = set()
+        self.clients: dict[WebSocket, str] = {}
 
-    async def connect(self, ws):
+    async def connect(self, ws, owner: str):
         await ws.accept()
-        self.clients.add(ws)
+        self.clients[ws] = owner
 
     def disconnect(self, ws):
-        self.clients.discard(ws)
+        self.clients.pop(ws, None)
 
-    async def broadcast(self, payload):
+    async def broadcast(self, payload, owner: str):
         dead = []
-        for ws in self.clients:
+        for ws, o in list(self.clients.items()):
+            if o != owner:
+                continue
             try:
                 await ws.send_json(payload)
             except Exception:
                 dead.append(ws)
         for ws in dead:
-            self.clients.discard(ws)
+            self.clients.pop(ws, None)
 
 
 hub = Hub()
@@ -104,6 +129,8 @@ class NotifyIn(BaseModel):
     title: str
     body: str = ""
     data: dict = {}
+    # 仅服务令牌（client_credentials）需要显式指定归属用户 sub；用户令牌忽略该字段
+    owner: str | None = None
 
 
 async def escalator():
@@ -112,7 +139,7 @@ async def escalator():
         await asyncio.sleep(TICK)
         with _lock:
             rows = _conn.execute(
-                "SELECT source,key,escalate,created_at FROM events "
+                "SELECT owner,source,key,escalate,created_at FROM events "
                 "WHERE severity='critical' AND state='active'").fetchall()
         now_s = datetime.now(timezone.utc)
         for r in rows:
@@ -122,13 +149,13 @@ async def escalator():
                 with _lock:
                     _conn.execute(
                         "UPDATE events SET escalate=?, updated_at=? "
-                        "WHERE source=? AND key=?",
-                        (wanted, now(), r["source"], r["key"]))
+                        "WHERE owner=? AND source=? AND key=?",
+                        (wanted, now(), r["owner"], r["source"], r["key"]))
                     _conn.commit()
                     updated = _conn.execute(
-                        "SELECT * FROM events WHERE source=? AND key=?",
-                        (r["source"], r["key"])).fetchone()
-                await hub.broadcast({"type": "escalate", "event": row2dict(updated)})
+                        "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
+                        (r["owner"], r["source"], r["key"])).fetchone()
+                await hub.broadcast({"type": "escalate", "event": row2dict(updated)}, r["owner"])
 
 
 @asynccontextmanager
@@ -157,7 +184,7 @@ def _user_row(r) -> dict:
 
 
 def _resolve_user(cookies, authorization: str | None) -> dict | None:
-    """会话 Cookie、设备令牌（nt_）、或 auth 签发的 Bearer access token 三者任一有效即通过。"""
+    """会话 Cookie、设备令牌（nt_）、推送令牌（npt_）、或 auth 签发的 Bearer access token。"""
     sid = cookies.get(SID_COOKIE)
     if sid:
         with _lock:
@@ -167,16 +194,27 @@ def _resolve_user(cookies, authorization: str | None) -> dict | None:
                 _conn.commit()
                 row = None
         if row:
-            return {**_user_row(row), "via": "session"}
+            return {**_user_row(row), "via": "session", "service": False}
     auth = (authorization or "").strip()
     if auth.lower().startswith("bearer "):
         token = auth[7:].strip()
-        if token.startswith("nt_"):
+        if token.startswith("npt_"):
+            ts = time.time()
+            with _lock:
+                row = _conn.execute(
+                    "SELECT * FROM push_tokens WHERE token_hash=?", (_hash_token(token),)).fetchone()
+                if row and (not row["last_used_at"] or ts - row["last_used_at"] > 60):
+                    _conn.execute("UPDATE push_tokens SET last_used_at=? WHERE token_hash=?",
+                                  (ts, row["token_hash"]))
+                    _conn.commit()
+            if row:
+                return {**_user_row(row), "via": "push", "service": False}
+        elif token.startswith("nt_"):
             with _lock:
                 row = _conn.execute(
                     "SELECT * FROM device_tokens WHERE token_hash=?", (_hash_token(token),)).fetchone()
             if row and row["expires_at"] > time.time():
-                return {**_user_row(row), "via": "device"}
+                return {**_user_row(row), "via": "device", "service": False}
         elif token:
             cfg = oidc.get_config()
             claims = oidc.verify_access_token(cfg, token) if cfg.enabled else None
@@ -184,7 +222,7 @@ def _resolve_user(cookies, authorization: str | None) -> dict | None:
                 service = claims.get("gty") == "client_credentials"
                 name = ("service:" + claims.get("client_id", "")) if service else claims.get("sub", "")
                 return {"sub": claims.get("sub", ""), "username": "", "name": name, "email": "",
-                        "via": "access"}
+                        "via": "access", "service": service}
     return None
 
 
@@ -193,6 +231,19 @@ def require_user(request: Request) -> dict:
     if not user:
         raise HTTPException(status_code=401, detail="unauthorized")
     return user
+
+
+def require_personal_user(user: dict = Depends(require_user)) -> dict:
+    """个人用户（网页会话 / App 设备令牌 / 个人推送令牌）。"""
+    if user.get("service") or not user.get("sub"):
+        raise HTTPException(status_code=403, detail="请使用用户登录或个人推送令牌")
+    return user
+
+
+def _service_owner_conflict():
+    return JSONResponse(
+        {"error": "服务令牌（client_credentials）不归属任何用户，请改用个人推送令牌，或在 /api/notify 里显式传 owner"},
+        status_code=403)
 
 
 def _auth_error(message: str, status: int = 400) -> HTMLResponse:
@@ -370,100 +421,160 @@ async def me(user: dict = Depends(require_user)):
     return user
 
 
-# ───────────────────────────── 业务 API ─────────────────────────────
+@app.get("/api/push-token")
+async def push_token_status(user: dict = Depends(require_personal_user)):
+    with _lock:
+        row = _conn.execute(
+            "SELECT created_at, last_used_at FROM push_tokens WHERE sub=?", (user["sub"],)).fetchone()
+    return {"exists": bool(row),
+            "created_at": row["created_at"] if row else None,
+            "last_used_at": row["last_used_at"] if row else None}
 
+
+@app.post("/api/push-token")
+async def push_token_create(user: dict = Depends(require_personal_user)):
+    """生成/重置当前用户的推送令牌（旧令牌立即失效，明文仅返回一次）。"""
+    token = "npt_" + secrets.token_urlsafe(32)
+    ts = time.time()
+    with _lock:
+        _conn.execute("DELETE FROM push_tokens WHERE sub=?", (user["sub"],))
+        _conn.execute(
+            "INSERT INTO push_tokens(token_hash,sub,username,name,email,created_at) VALUES(?,?,?,?,?,?)",
+            (_hash_token(token), user["sub"], user["username"], user["name"], user["email"], ts))
+        _conn.commit()
+    return {"token": token, "created_at": ts}
+
+
+@app.delete("/api/push-token")
+async def push_token_delete(user: dict = Depends(require_personal_user)):
+    with _lock:
+        _conn.execute("DELETE FROM push_tokens WHERE sub=?", (user["sub"],))
+        _conn.commit()
+    return {"ok": True}
+
+
+# ───────────────────────────── 业务 API ─────────────────────────────
 
 @app.post("/api/notify")
 async def notify(n: NotifyIn, user: dict = Depends(require_user)):
     if n.severity not in SEVERITIES:
         return JSONResponse({"error": "bad severity"}, status_code=400)
+    if user.get("service"):
+        owner = (n.owner or "").strip()
+        if not owner:
+            return _service_owner_conflict()
+    else:
+        owner = user.get("sub") or ""
+        if not owner:
+            return JSONResponse({"error": "无法识别用户"}, status_code=403)
     ts = now()
     with _lock:
         old = _conn.execute(
-            "SELECT * FROM events WHERE source=? AND key=?", (n.source, n.key)).fetchone()
+            "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
+            (owner, n.source, n.key)).fetchone()
         if old and old["state"] == "active":
             # 同一 key 更新：保留创建时间与升级进度，刷新描述
             _conn.execute(
-                "UPDATE events SET title=?,body=?,data=?,updated_at=? WHERE source=? AND key=?",
-                (n.title, n.body, json.dumps(n.data), ts, n.source, n.key))
+                "UPDATE events SET title=?,body=?,data=?,updated_at=? "
+                "WHERE owner=? AND source=? AND key=?",
+                (n.title, n.body, json.dumps(n.data), ts, owner, n.source, n.key))
             kind = "update"
         else:
             # 新建或已结束的 key 重新激活：重置升级进度
             _conn.execute(
-                "INSERT OR REPLACE INTO events VALUES (?,?,?,?,?,?,'active',0,?,?,NULL,NULL)",
-                (n.source, n.key, n.severity, n.title, n.body, json.dumps(n.data), ts, ts))
+                "INSERT OR REPLACE INTO events"
+                "(owner,source,key,severity,title,body,data,state,escalate,"
+                "created_at,updated_at,acked_at,ack_note) "
+                "VALUES (?,?,?,?,?,?,?,'active',0,?,?,NULL,NULL)",
+                (owner, n.source, n.key, n.severity, n.title, n.body, json.dumps(n.data), ts, ts))
             kind = "new"
         _conn.commit()
         row = _conn.execute(
-            "SELECT * FROM events WHERE source=? AND key=?", (n.source, n.key)).fetchone()
-    await hub.broadcast({"type": kind, "event": row2dict(row)})
+            "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
+            (owner, n.source, n.key)).fetchone()
+    await hub.broadcast({"type": kind, "event": row2dict(row)}, owner)
     return row2dict(row)
 
 
 @app.post("/api/ack")
-async def ack(body: dict, user: dict = Depends(require_user)):
-    source, key = body.get("source", "test"), body.get("key")
+async def ack(body: dict, user: dict = Depends(require_personal_user)):
+    owner, source, key = user["sub"], body.get("source", "test"), body.get("key")
     note = (body.get("note") or "").strip()
     ts = now()
     with _lock:
         _conn.execute(
             "UPDATE events SET state='ack',acked_at=?,updated_at=?,ack_note=? "
-            "WHERE source=? AND key=? AND state='active'", (ts, ts, note, source, key))
+            "WHERE owner=? AND source=? AND key=? AND state='active'",
+            (ts, ts, note, owner, source, key))
         _conn.commit()
         row = _conn.execute(
-            "SELECT * FROM events WHERE source=? AND key=?", (source, key)).fetchone()
+            "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
+            (owner, source, key)).fetchone()
     if not row:
         return JSONResponse({"error": "not found"}, status_code=404)
-    await hub.broadcast({"type": "ack", "event": row2dict(row)})
+    await hub.broadcast({"type": "ack", "event": row2dict(row)}, owner)
     return row2dict(row)
 
 
 @app.post("/api/resolved")
-async def resolved(body: dict, user: dict = Depends(require_user)):
-    source, key = body.get("source", "test"), body.get("key")
+async def resolved(body: dict, user: dict = Depends(require_personal_user)):
+    owner, source, key = user["sub"], body.get("source", "test"), body.get("key")
     ts = now()
     with _lock:
         _conn.execute(
             "UPDATE events SET state='resolved',updated_at=? "
-            "WHERE source=? AND key=? AND state='active'", (ts, source, key))
+            "WHERE owner=? AND source=? AND key=? AND state='active'",
+            (ts, owner, source, key))
         _conn.commit()
         row = _conn.execute(
-            "SELECT * FROM events WHERE source=? AND key=?", (source, key)).fetchone()
+            "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
+            (owner, source, key)).fetchone()
     if not row:
         return JSONResponse({"error": "not found"}, status_code=404)
-    await hub.broadcast({"type": "resolved", "event": row2dict(row)})
+    await hub.broadcast({"type": "resolved", "event": row2dict(row)}, owner)
     return row2dict(row)
 
 
 @app.get("/api/events")
-async def events(state: str | None = None, user: dict = Depends(require_user)):
+async def events(state: str | None = None, user: dict = Depends(require_personal_user)):
+    owner = user["sub"]
     with _lock:
         if state:
-            rows = _conn.execute("SELECT * FROM events WHERE state=? ORDER BY created_at DESC", (state,)).fetchall()
+            rows = _conn.execute(
+                "SELECT * FROM events WHERE owner=? AND state=? ORDER BY created_at DESC",
+                (owner, state)).fetchall()
         else:
-            rows = _conn.execute("SELECT * FROM events ORDER BY created_at DESC").fetchall()
+            rows = _conn.execute(
+                "SELECT * FROM events WHERE owner=? ORDER BY created_at DESC", (owner,)).fetchall()
     return [row2dict(r) for r in rows]
 
 
 @app.get("/api/stats")
-async def stats(user: dict = Depends(require_user)):
+async def stats(user: dict = Depends(require_personal_user)):
+    owner = user["sub"]
     with _lock:
         badge = _conn.execute(
-            "SELECT COUNT(*) AS n FROM events WHERE state='active' AND severity IN ('critical','warn')").fetchone()["n"]
+            "SELECT COUNT(*) AS n FROM events WHERE owner=? AND state='active' "
+            "AND severity IN ('critical','warn')", (owner,)).fetchone()["n"]
         critical = _conn.execute(
-            "SELECT COUNT(*) AS n FROM events WHERE state='active' AND severity='critical'").fetchone()["n"]
+            "SELECT COUNT(*) AS n FROM events WHERE owner=? AND state='active' "
+            "AND severity='critical'", (owner,)).fetchone()["n"]
     return {"badge": badge, "critical": critical}
 
 
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
-    if not _resolve_user(ws.cookies, ws.headers.get("authorization")):
+    user = _resolve_user(ws.cookies, ws.headers.get("authorization"))
+    if not user or user.get("service") or not user.get("sub"):
         await ws.close(code=4401)
         return
-    await hub.connect(ws)
+    owner = user["sub"]
+    await hub.connect(ws, owner)
     try:
         with _lock:
-            rows = _conn.execute("SELECT * FROM events WHERE state='active' ORDER BY created_at").fetchall()
+            rows = _conn.execute(
+                "SELECT * FROM events WHERE owner=? AND state='active' ORDER BY created_at",
+                (owner,)).fetchall()
         await ws.send_json({"type": "snapshot", "events": [row2dict(r) for r in rows]})
         while True:
             await ws.receive_text()  # 客户端心跳/占位；下行广播为主
@@ -472,7 +583,7 @@ async def ws_endpoint(ws: WebSocket):
 
 
 @app.get("/api/apk")
-async def apk_info(user: dict = Depends(require_user)):
+async def apk_info(user: dict = Depends(require_personal_user)):
     """返回托管 APK 的文件名与版本（供 App 显示/下载）。"""
     if not os.path.isdir(APK_DIR):
         return {"name": None, "version": None}
@@ -485,7 +596,7 @@ async def apk_info(user: dict = Depends(require_user)):
 
 
 @app.get("/download")
-async def download(user: dict = Depends(require_user)):
+async def download(user: dict = Depends(require_personal_user)):
     if not os.path.isdir(APK_DIR):
         return JSONResponse({"error": "no apk"}, status_code=404)
     files = [f for f in os.listdir(APK_DIR) if f.endswith(".apk")]
