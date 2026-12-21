@@ -112,6 +112,11 @@ class NotifyService : Service() {
                         val e = arr.getJSONObject(i)
                         active[e.getString("key")] = e
                     }
+                    // 重连/重启后重建未确认事件的通知，否则角标与通知栏会缺失
+                    for (e in active.values) {
+                        try { showEventNotification(e) }
+                        catch (e2: Exception) { Log.e(TAG, "notify failed", e2) }
+                    }
                     reconcile()
                 }
                 "new", "update", "escalate" -> {
