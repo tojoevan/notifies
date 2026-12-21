@@ -88,12 +88,32 @@ object Updater {
         Thread {
             try {
                 val dest = File(ctx.cacheDir, "notifies-update.apk")
+                val token = Store.token(ctx)
+                val host = URL(url).host ?: ""
+                val needsAuth = host.endsWith("study3d.com")
+                if (needsAuth && token.isBlank()) {
+                    main.post { onStatus("请先在「服务」页使用 Study3D ID 登录后再更新") }
+                    return@Thread
+                }
                 val conn = URL(url).openConnection() as HttpURLConnection
                 conn.instanceFollowRedirects = true
-                val token = Store.token(ctx)
-                if (token.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer $token")
+                if (needsAuth) conn.setRequestProperty("Authorization", "Bearer $token")
                 conn.connectTimeout = 15000
                 conn.readTimeout = 60000
+                val code = conn.responseCode
+                if (code != 200) {
+                    val err = try { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (_: Exception) { "" }
+                    conn.disconnect()
+                    val msg = when (code) {
+                        401, 403 -> "下载失败：需要登录（请先在「服务」页使用 Study3D ID 登录，再重试更新）"
+                        404 -> "下载失败：服务器上没有可用安装包"
+                        else -> "下载失败：HTTP $code"
+                    }
+                    Log.w(TAG, "download http $code: ${err.take(200)}")
+                    main.post { onStatus(msg) }
+                    return@Thread
+                }
+                dest.delete()
                 conn.inputStream.use { inp -> dest.outputStream().use { out -> inp.copyTo(out) } }
                 conn.disconnect()
                 main.post {
@@ -116,16 +136,36 @@ object Updater {
         }.start()
     }
 
-    /** 语义化版本比较：a 比 b 新返回 true。非数字段回退字符串不等判断。 */
+    /**
+     * 版本比较：a 比 b 新返回 true。
+     * 先比主版本号数字段，再比预发布后缀：正式版 > beta；同为 beta 比末尾时间戳（越大越新）。
+     */
     private fun newer(a: String, b: String): Boolean {
-        val pa = a.split(".").mapNotNull { it.substringBefore('-').substringBefore('+').toIntOrNull() }
-        val pb = b.split(".").mapNotNull { it.substringBefore('-').substringBefore('+').toIntOrNull() }
+        val pa = parseNums(a); val pb = parseNums(b)
         if (pa.isEmpty() || pb.isEmpty()) return a != b
         for (i in 0 until maxOf(pa.size, pb.size)) {
-            val x = pa.getOrElse(i) { 0 }
-            val y = pb.getOrElse(i) { 0 }
+            val x = pa.getOrElse(i) { 0 }; val y = pb.getOrElse(i) { 0 }
             if (x != y) return x > y
         }
-        return false
+        val sa = suffix(a); val sb = suffix(b)
+        if (sa == sb) return false
+        if (sb.isEmpty()) return false      // b 是正式版，同主版本下不存在更新的预发布
+        if (sa.isEmpty()) return true       // a 是正式版，比预发布新
+        val ta = stamp(sa); val tb = stamp(sb)
+        if (ta != null && tb != null) return ta > tb
+        return sa > sb
     }
+
+    private fun parseNums(v: String): List<Int> =
+        v.substringBefore('-').substringBefore('+').split(".").mapNotNull { it.toIntOrNull() }
+
+    private fun suffix(v: String): String {
+        val i = v.indexOf('-')
+        return if (i < 0) "" else v.substring(i + 1).substringBefore('+')
+    }
+
+    /** 取预发布后缀里最长的纯数字段作为构建时间戳（如 beta-202612220000 → 202612220000）。 */
+    private fun stamp(s: String): Long? =
+        s.split('-', '.', '_').filter { it.isNotEmpty() && it.all { c -> c.isDigit() } }
+            .maxByOrNull { it.length }?.toLongOrNull()
 }
