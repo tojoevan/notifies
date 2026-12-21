@@ -251,6 +251,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        NotifyService.instance?.markViewed() // 用户已打开 App 看到消息，停止响铃（仍需填说明确认）
         refreshStatus()
         renderPending()
     }

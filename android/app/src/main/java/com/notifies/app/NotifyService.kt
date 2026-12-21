@@ -36,6 +36,8 @@ class NotifyService : Service() {
         const val ACTION_STOP_ALARM = "com.notifies.STOP_ALARM"
         const val BROADCAST_STATE = "com.notifies.STATE"
 
+        @Volatile var instance: NotifyService? = null
+
         fun start(ctx: Context) {
             val i = Intent(ctx, NotifyService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i)
@@ -49,12 +51,20 @@ class NotifyService : Service() {
     private var alarm: MediaPlayer? = null
     private val active = LinkedHashMap<String, JSONObject>() // key -> event
     private var reconnect = 0
+    private var muted = false // 用户已打开 App 看过消息：同一批未确认消息不再响铃，新消息到来后恢复
     private val reconnectHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         createChannels()
         startForeground(1, foregroundNotification())
+    }
+
+    /** 用户在 App 中查看了消息：停止响铃，但消息仍保持待确认。 */
+    fun markViewed() {
+        muted = true
+        stopAlarm()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -62,7 +72,7 @@ class NotifyService : Service() {
             ACTION_ACK -> intent.getStringExtra("key")?.let {
                 ack(it, intent.getStringExtra("note") ?: "")
             }
-            ACTION_STOP_ALARM -> stopAlarm()
+            ACTION_STOP_ALARM -> markViewed()
             else -> connect()
         }
         return START_STICKY
@@ -133,6 +143,7 @@ class NotifyService : Service() {
                     reconcile()
                 }
                 "new", "update", "escalate" -> {
+                    if (msg.optString("type") == "new") muted = false // 新消息重新开始响铃
                     val e = msg.getJSONObject("event")
                     active[e.getString("key")] = e
                     try { showEventNotification(e) }
@@ -163,8 +174,9 @@ class NotifyService : Service() {
         Store.setEvents(this, arr.toString())
         Store.setBadge(this, critical)
         Badge.setHyperOs(this, critical)
-        // Critical 响铃控制：有未确认 critical 才响
-        if (critical > 0) startAlarm() else stopAlarm()
+        // Critical 响铃控制：有未确认 critical 且用户未查看过才响
+        if (critical > 0 && !muted) startAlarm() else stopAlarm()
+        if (critical == 0) muted = false
         // 直接刷新 widget（绕开广播在后台的限制）
         val awm = AppWidgetManager.getInstance(this)
         val ids = awm.getAppWidgetIds(ComponentName(this, NotifiesWidget::class.java))
@@ -289,6 +301,7 @@ class NotifyService : Service() {
     }
 
     override fun onDestroy() {
+        instance = null
         val old = ws
         ws = null
         old?.cancel(); stopAlarm()
