@@ -44,7 +44,7 @@ class NotifyService : Service() {
     }
 
     private val main = Handler(Looper.getMainLooper())
-    private var ws: WebSocket? = null
+    @Volatile private var ws: WebSocket? = null
     private var client: OkHttpClient? = null
     private var alarm: MediaPlayer? = null
     private val active = LinkedHashMap<String, JSONObject>() // key -> event
@@ -71,7 +71,11 @@ class NotifyService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun connect() {
-        ws?.cancel() // 重复点“启动服务”时先断开旧连接，避免多条 WebSocket 并存
+        // 先摘引用再取消旧连接：旧连接的迟到回调会被 webSocket !== ws 拦掉；
+        // 否则 cancel 触发的 onFailure 会再次调度重连，形成每秒重连风暴，snapshot 反复弹横幅
+        val old = ws
+        ws = null
+        old?.cancel()
         val server = Store.server(this)
         if (server.isBlank()) { Log.w(TAG, "server 未配置，跳过连接"); return }
         val wsUrl = server.replace("http://", "ws://").replace("https://", "wss://")
@@ -80,15 +84,19 @@ class NotifyService : Service() {
         val req = Request.Builder().url(wsUrl).build()
         ws = client!!.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
+                if (webSocket !== ws) return
                 Log.i(TAG, "WS connected"); reconnect = 0
             }
             override fun onMessage(webSocket: WebSocket, text: String) {
+                if (webSocket !== ws) return
                 main.post { handleMessage(text) }
             }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: okhttp3.Response?) {
+                if (webSocket !== ws) return
                 Log.w(TAG, "WS failure: ${t.message}"); scheduleReconnect()
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                if (webSocket !== ws) return
                 scheduleReconnect()
             }
         })
@@ -113,8 +121,12 @@ class NotifyService : Service() {
                         val e = arr.getJSONObject(i)
                         active[e.getString("key")] = e
                     }
-                    // 重连/重启后重建未确认事件的通知，否则角标与通知栏会缺失
+                    // 重连/重启后重建未确认事件的通知，否则角标与通知栏会缺失；
+                    // 通知栏里已有的不重复发（否则每次重连/快照都会再弹一次横幅）
+                    val nm = getSystemService(NotificationManager::class.java)
+                    val shown = nm.activeNotifications.map { it.id }.toSet()
                     for (e in active.values) {
+                        if (e.getString("key").hashCode() in shown) continue
                         try { showEventNotification(e) }
                         catch (e2: Exception) { Log.e(TAG, "notify failed", e2) }
                     }
@@ -193,6 +205,7 @@ class NotifyService : Service() {
             .setNumber(badge)
             .setBadgeIconType(android.app.Notification.BADGE_ICON_SMALL)
             .setOngoing(false)
+            .setOnlyAlertOnce(true) // 同一条消息更新/重建只响一次，不再反复弹横幅
             .setAutoCancel(sev != "critical")
             .addAction(android.R.drawable.ic_menu_save, "确认", pi)
 
@@ -276,7 +289,9 @@ class NotifyService : Service() {
     }
 
     override fun onDestroy() {
-        ws?.cancel(); stopAlarm()
+        val old = ws
+        ws = null
+        old?.cancel(); stopAlarm()
         reconnectHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }

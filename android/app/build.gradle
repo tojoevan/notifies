@@ -24,8 +24,8 @@ android {
         applicationId 'com.notifies.app'
         minSdk 26
         targetSdk 35
-        versionCode 2026122166
-        versionName '0.2.1-202612211158'
+        versionCode 2026122167
+        versionName '0.2.2-202612211201'
     }
 
     applicationVariants.all { variant ->
