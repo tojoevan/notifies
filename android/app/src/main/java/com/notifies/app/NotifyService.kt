@@ -184,6 +184,7 @@ class NotifyService : Service() {
             .setContentTitle(displayTitle)
             .setContentText(body)
             .setNumber(badge)
+            .setBadgeIconType(android.app.Notification.BADGE_ICON_SMALL)
             .setOngoing(sev == "critical")
             .setAutoCancel(sev != "critical")
             .addAction(android.R.drawable.ic_menu_save, "确认", pi)
@@ -249,8 +250,9 @@ class NotifyService : Service() {
             Triple(CH_INFO, "信息", NotificationManager.IMPORTANCE_LOW)
         )
         defs.forEach { (id, name, imp) ->
-            if (nm.getNotificationChannel(id) == null)
-                nm.createNotificationChannel(NotificationChannel(id, name, imp))
+            val ch = NotificationChannel(id, name, imp)
+            ch.setShowBadge(true)
+            nm.createNotificationChannel(ch)
         }
     }
 
