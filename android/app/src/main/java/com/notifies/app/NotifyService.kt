@@ -185,7 +185,7 @@ class NotifyService : Service() {
             .setContentText(body)
             .setNumber(badge)
             .setBadgeIconType(android.app.Notification.BADGE_ICON_SMALL)
-            .setOngoing(sev == "critical")
+            .setOngoing(false)
             .setAutoCancel(sev != "critical")
             .addAction(android.R.drawable.ic_menu_save, "确认", pi)
 
