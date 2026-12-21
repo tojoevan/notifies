@@ -172,12 +172,17 @@ class MainActivity : Activity() {
                 layoutParams = FrameLayout.LayoutParams(dp(16), dp(16), Gravity.END or Gravity.TOP)
             }
             val iconWrap = FrameLayout(this).apply {
-                layoutParams = LinearLayout.LayoutParams(dp(32), dp(24))
+                layoutParams = LinearLayout.LayoutParams(dp(32), dp(24)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
                 addView(icon); addView(badge)
             }
             val label = TextView(this).apply {
                 text = labelText
                 textSize = 11f
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 setPadding(0, dp(2), 0, 0)
             }
             val tab = LinearLayout(this).apply {
