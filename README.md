@@ -1,6 +1,6 @@
 # notifies · 源码开放 / 自托管告警通知
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+[![License: MITNC-1.0](server/static/license-mitnc.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
 > 源码开放、自托管、多租户的通知服务：分级推送 + 确认升级闭环
 > 设计文档见 [docs/design.md](docs/design.md)，构建环境见 [docs/android-build-setup.md](docs/android-build-setup.md)
