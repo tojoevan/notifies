@@ -1,9 +1,9 @@
-# notifies · 第一版 demo
+# notifies · 开源自托管告警通知
 
-> X notifies U · 自建通知服务，分级打扰 + 确认升级闭环
+> 开源、自托管、多租户的通知服务：分级推送 + 确认升级闭环
 > 设计文档见 [docs/design.md](docs/design.md)，构建环境见 [docs/android-build-setup.md](docs/android-build-setup.md)
 
-第一版 demo 的最小集：**消息分级 + 桌面小部件 + 紧急消息必须确认否则持续报警**。
+核心能力：**多租户隔离 + WebSocket 实时推送与断线补拉 + 未确认 Critical 阶梯升级 + Android 原生通知与小部件**。
 
 ## 组成
 
@@ -11,7 +11,7 @@
 |---|---|---|
 | 服务端 | `server/` | FastAPI + SQLite + WebSocket；分级、key 去重、ack、未确认阶梯升级 |
 | 首页 | `server/static/home.html` | 未登录访问 `/` 展示的介绍页，点「登录」跳转 Study3D ID |
-| 测试面板 | `server/static/index.html` | 浏览器手动发 Critical/Warn/Info，实时查看事件流 |
+| 控制台 | `server/static/index.html` | 浏览器手动发 Critical/Warn/Info，实时查看事件流、管理令牌与下载客户端 |
 | Android 端 | `android/` | 前台服务 + WebSocket；分级通知、Critical 循环响铃、桌面小部件 |
 
 ## 跑起来
@@ -24,7 +24,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
-- 测试面板：<http://127.0.0.1:8000/>
+- 控制台：<http://127.0.0.1:8000/>（未登录展示首页，登录后进入控制台）
 - 升级阶梯默认 1/5/15 分钟（`NOTIFIES_ESCALATE_STEPS=60,300,900`）；本地想快速观察升级可覆盖为秒级：
   `NOTIFIES_ESCALATE_STEPS="6,12,18" NOTIFIES_TICK=2 .venv/bin/uvicorn app:app ...`
 - 数据库：`server/notifies.db`（SQLite，自动生成）
@@ -58,7 +58,7 @@ cd android
 
 所有接口都需要认证（**Study3D ID** `https://auth.study3d.com` OIDC）。**数据按账号隔离**：事件归属到用户 `sub`，只能看到/确认/接收自己的事件，WS 也只推自己的。
 
-- **浏览器会话 Cookie**：访问 `https://notifies.study3d.com/` 未登录时显示介绍首页，点「登录」跳转 Study3D ID，登录后进入测试面板；任何 Study3D ID 用户均可登录，面板里可生成「我的推送令牌」。
+- **浏览器会话 Cookie**：访问 `https://notifies.study3d.com/` 未登录时显示介绍首页，点「登录」跳转 Study3D ID，登录后进入控制台；任何 Study3D ID 用户均可登录，面板里可生成「我的推送令牌」。
 - **App 设备令牌**：App 内点登录走系统浏览器 OIDC，回调 `notifies://auth/callback` 后换取 `nt_...` 令牌，后续 WS/ack/下载带 `Authorization: Bearer <token>`；App 登录哪个账号就只收哪个账号的事件。
 - **个人推送令牌（推荐给脚本/workbench）**：面板「我的推送令牌」按名称管理（如 `work`），可建多个、单独「重置」或「删除」，重置指定令牌仅使该令牌旧值失效、不影响其他令牌；明文只在生成/重置时显示一次。用它推送的事件自动归属当前用户：
 
@@ -146,7 +146,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 
 缺失 OIDC 配置时服务端拒绝所有请求（fail closed）。App 登录过期后会收到「notifies 登录已过期」提示，重新登录即可。
 
-## 已知限制（第一版刻意不做）
+## 已知限制
 
 - 状态机简化为 `active → ack/resolved`，delivered/read 按设备记录留待后续
 - 移动端最后一公里用前台服务 + WebSocket 保活（60s 心跳 + 网络恢复即时重连）；进程被杀/WS 断开时由 WorkManager 每 15 分钟拉 `/api/poll` 兜底补通知、角标与小部件；APNs/厂商通道留待后续

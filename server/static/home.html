@@ -3,78 +3,211 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>notifies · 自托管告警通知</title>
+<title>notifies · 开源自托管告警通知</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <style>
-  :root{--bg:#f6f7f9;--card:#ffffff;--line:#e3e6eb;--txt:#1f2329;--mut:#6b7280;--primary:#3e63dd}
+  :root{--bg:#f7f8fa;--card:#ffffff;--line:#e4e7ec;--txt:#171c26;--mut:#667085;
+        --primary:#3e63dd;--primary-soft:#eaf0ff;--danger:#e5484d;--warn:#f5a524;--ok:#1a7f37}
   html{-webkit-text-size-adjust:100%}
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-  .wrap{max-width:860px;margin:0 auto;padding:28px 20px calc(48px + env(safe-area-inset-bottom))}
-  .top{display:flex;align-items:center;justify-content:space-between;margin-bottom:44px}
-  .brand{font-size:16px;font-weight:700;letter-spacing:.2px}
-  .brand span{color:var(--mut);font-weight:400;font-size:12px;margin-left:6px}
-  .beta{display:inline-block;font-style:normal;font-size:11px;line-height:17px;padding:0 7px;border-radius:999px;background:#eaf0ff;color:#3e63dd;font-weight:600;margin-left:6px;vertical-align:1px}
-  .hero{text-align:center;margin-bottom:40px}
-  .hero h1{font-size:34px;line-height:1.2;margin:0 0 10px}
-  .hero p{color:var(--mut);font-size:15px;margin:0 auto 26px;max-width:520px}
-  .btn{display:inline-block;cursor:pointer;border:0;border-radius:8px;padding:12px 22px;font-size:14px;font-weight:600;color:#fff;background:var(--primary);text-decoration:none}
-  .btn:active{opacity:.85}
-  .tip{color:var(--mut);font-size:12px;margin-top:10px}
-  .grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
-  .feat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px}
+  body{margin:0;background:var(--bg);color:var(--txt);
+       font:14px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  a{color:inherit}
+  .wrap{max-width:1120px;margin:0 auto;padding:0 28px calc(48px + env(safe-area-inset-bottom))}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:16px;
+       border-bottom:1px solid var(--line);margin-bottom:0;min-height:66px}
+  .brand{font-size:16px;font-weight:700;letter-spacing:-.2px;display:flex;align-items:center;gap:8px}
+  .brand .mark{width:22px;height:22px;border-radius:6px;background:var(--primary);display:inline-flex;
+               align-items:center;justify-content:center}
+  .beta{font-style:normal;font-size:11px;line-height:17px;padding:0 7px;border-radius:999px;
+        background:var(--primary-soft);color:var(--primary);font-weight:600}
+  .nav{display:flex;align-items:center;gap:18px}
+  .nav a{color:var(--mut);text-decoration:none;font-size:13px}
+  .nav a:hover{color:var(--txt)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;
+       border:0;border-radius:9px;padding:11px 20px;font-size:14px;font-weight:600;
+       color:#fff;background:var(--primary);text-decoration:none;transition:transform .16s ease,opacity .16s ease}
+  .btn:hover{opacity:.92}
+  .btn:active{transform:scale(.98)}
+  .btn.sm{padding:8px 14px;font-size:13px}
+  .btn.sec{background:var(--card);color:var(--txt);border:1px solid var(--line)}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;
+           color:var(--primary);letter-spacing:.04em}
+  .eyebrow::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--primary)}
+  .hero{display:grid;grid-template-columns:1.12fr .88fr;gap:56px;align-items:center;padding:64px 0 56px}
+  .hero h1{font-size:44px;line-height:1.16;letter-spacing:-.035em;margin:16px 0 18px}
+  .hero p{color:var(--mut);font-size:15px;line-height:1.75;margin:0;max-width:46ch}
+  .hero-cta{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:30px}
+  .trust{color:var(--mut);font-size:12px;margin-top:14px}
+
+  .mock{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;
+        box-shadow:0 24px 60px -32px rgba(23,28,38,.22)}
+  .mock-bar{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;
+            border-bottom:1px solid var(--line);font-size:12px;color:var(--mut)}
+  .mock-bar b{color:var(--txt);font-weight:600}
+  .live{display:inline-flex;align-items:center;gap:6px;color:var(--ok);font-weight:600}
+  .live i{width:7px;height:7px;border-radius:50%;background:var(--ok);display:inline-block;
+          animation:breathe 2.2s ease-in-out infinite}
+  @keyframes breathe{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.45);opacity:.55}}
+  .mock-list{padding:14px;display:grid;gap:10px}
+  .mock-ev{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .mock-ev.hot{border-color:#f4c7c9;background:#fff9f9}
+  .mock-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .mock-title{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px}
+  .dot{width:8px;height:8px;border-radius:50%;flex:none}
+  .dot.critical{background:var(--danger)}.dot.warn{background:var(--warn)}.dot.info{background:var(--primary)}
+  .mock-tag{font-size:11px;padding:2px 8px;border-radius:999px;background:#f2f4f7;color:var(--mut);white-space:nowrap}
+  .mock-tag.esc{color:#b42318;background:#fef3f2;font-weight:700}
+  .mock-sub{font-size:12px;color:var(--mut);margin-top:4px}
+  .mock-acts{display:flex;gap:6px;margin-top:10px}
+  .mock-btn{font-size:11px;font-weight:600;padding:4px 10px;border-radius:6px;
+            border:1px solid var(--line);background:#fff;color:var(--txt)}
+  .mock-btn.main{background:var(--primary);border-color:var(--primary);color:#fff}
+  .mock-foot{padding:0 14px 14px;color:var(--mut);font-size:11px}
+
+  .quick{background:#161c28;color:#e7ecf6;border-radius:14px;padding:18px 20px;margin-bottom:56px}
+  .quick-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}
+  .quick-head span{font-size:12px;color:#9aa7be;font-weight:600;letter-spacing:.02em}
+  .quick button{background:#253047;color:#dce5f5;border:0;border-radius:6px;padding:5px 11px;
+                font-size:12px;cursor:pointer}
+  .quick button:hover{background:#31405c}
+  .quick pre{margin:0;overflow-x:auto;font:12px/1.75 ui-monospace,SFMono-Regular,Menlo,monospace;
+             white-space:pre;color:#dce5f5}
+
+  .sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin-bottom:6px}
+  .sec-head h2{font-size:22px;letter-spacing:-.02em;margin:0}
+  .sec-head span{font-size:12px;color:var(--mut)}
+  .feat-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 48px;margin-bottom:64px}
+  .feat{padding:22px 0;border-top:1px solid var(--line)}
   .feat h3{font-size:14px;margin:0 0 6px}
-  .feat p{margin:0;color:var(--mut);font-size:13px}
-  .foot{color:var(--mut);font-size:12px;text-align:center;margin-top:34px}
-  .foot a{color:var(--mut)}
+  .feat p{margin:0;color:var(--mut);font-size:13px;line-height:1.7}
+
+  .cta-band{background:var(--card);border:1px solid var(--line);border-radius:16px;
+            padding:30px 34px;display:flex;align-items:center;justify-content:space-between;gap:24px}
+  .cta-band h2{font-size:20px;margin:0 0 6px;letter-spacing:-.02em}
+  .cta-band p{margin:0;color:var(--mut);font-size:13px}
+  .foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+        color:var(--mut);font-size:12px;padding:26px 0 0}
+  .foot a{color:var(--mut);text-decoration:none}
+  .foot a:hover{color:var(--txt)}
+
+  @media (prefers-reduced-motion: reduce){.live i{animation:none}}
+  @media (max-width:880px){
+    .hero{grid-template-columns:1fr;gap:36px;padding:44px 0 40px}
+    .hero h1{font-size:34px}
+    .mock{max-width:460px}
+    .feat-grid{gap:0 28px}
+  }
   @media (max-width:640px){
-    .wrap{padding:18px 14px calc(36px + env(safe-area-inset-bottom))}
-    .top{margin-bottom:30px}
-    .hero{margin-bottom:28px}
-    .hero h1{font-size:26px}
+    .wrap{padding:0 16px calc(36px + env(safe-area-inset-bottom))}
+    .top{min-height:58px}
+    .brand span.desc{display:none}
+    .nav{gap:12px}
+    .nav a.docs{display:none}
+    .hero{padding:34px 0 30px;gap:26px}
+    .hero h1{font-size:28px}
     .hero p{font-size:14px}
-    .btn{display:block;padding:13px 20px}
-    .grid{grid-template-columns:1fr;gap:10px}
-    .feat{padding:14px;border-radius:10px}
+    .hero-cta{flex-direction:column;align-items:stretch}
+    .hero-cta .btn{width:100%;padding:13px 20px}
+    .quick{margin-bottom:40px;padding:15px}
+    .quick pre{font-size:11px}
+    .sec-head h2{font-size:19px}
+    .feat-grid{grid-template-columns:1fr;gap:0;margin-bottom:40px}
+    .cta-band{padding:22px 20px;flex-direction:column;align-items:stretch}
+    .cta-band .btn{width:100%}
   }
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="top">
-    <div class="brand">notifies<span>自托管告警通知</span><em class="beta">Beta</em></div>
-    <a class="btn" href="/auth/login?next=/" style="padding:8px 14px;font-size:13px">登录</a>
-  </div>
+  <header class="top">
+    <div class="brand">
+      <span class="mark"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z" fill="#fff"/></svg></span>
+      notifies<span class="desc" style="color:var(--mut);font-weight:400;font-size:12px">自托管告警通知</span><em class="beta">Beta</em>
+    </div>
+    <nav class="nav">
+      <a class="docs" href="https://github.com/tojoevan/notifies#readme" target="_blank" rel="noopener">文档</a>
+      <a href="https://github.com/tojoevan/notifies" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn sm" href="/auth/login?next=/">登录</a>
+    </nav>
+  </header>
 
-  <div class="hero">
-    <h1>把告警推到你手机上，<br>确认了才消停。</h1>
-    <p>面向个人与小团队的自托管通知服务。事件实时推送到 Android 通知栏、桌面角标和小部件，未确认的紧急告警会持续响铃并阶梯升级。</p>
-    <a class="btn" href="/auth/login?next=/" id="login-btn">使用 Study3D ID 登录</a>
-    <div class="tip">Beta 阶段 · 使用 Study3D ID 登录后进入控制台，Android 客户端可在控制台内下载</div>
-  </div>
+  <section class="hero">
+    <div>
+      <div class="eyebrow">开源 · 自托管 · 多租户</div>
+      <h1>告警直达手机，<br>确认之后才消停。</h1>
+      <p>为个人、小团队与多租户场景设计的开源通知服务。WebSocket 实时推送、断线补拉、未确认 Critical 阶梯升级，一行 curl 接入你自己的脚本与监控。</p>
+      <div class="hero-cta">
+        <a class="btn" href="/auth/login?next=/">使用 Study3D ID 登录</a>
+        <a class="btn sec" href="https://github.com/tojoevan/notifies" target="_blank" rel="noopener">查看源码</a>
+      </div>
+      <div class="trust">Beta 阶段 · 登录后进入控制台，可下载 Android 客户端并生成个人推送令牌</div>
+    </div>
 
-  <div class="grid">
-    <div class="feat">
-      <h3>实时推送 + 断线补拉</h3>
-      <p>WebSocket 实时下发，重连自动补回断线期间错过的变更，短暂出现过的告警也不会丢。</p>
+    <div class="mock" aria-label="事件流示意">
+      <div class="mock-bar"><b>事件流</b><span class="live"><i></i>实时连接</span></div>
+      <div class="mock-list">
+        <div class="mock-ev hot">
+          <div class="mock-top">
+            <div class="mock-title"><span class="dot critical"></span>节点离线 · web-01</div>
+            <span class="mock-tag esc">active ↑2</span>
+          </div>
+          <div class="mock-sub">myapp / node-down · 1 分钟前</div>
+          <div class="mock-acts"><span class="mock-btn main">确认</span><span class="mock-btn">恢复</span></div>
+        </div>
+        <div class="mock-ev">
+          <div class="mock-top">
+            <div class="mock-title"><span class="dot warn"></span>证书 7 天后到期</div>
+            <span class="mock-tag">warn</span>
+          </div>
+          <div class="mock-sub">certwatch / study3d.com · 12 分钟前</div>
+        </div>
+        <div class="mock-ev">
+          <div class="mock-top">
+            <div class="mock-title"><span class="dot info"></span>每日备份完成</div>
+            <span class="mock-tag">resolved</span>
+          </div>
+          <div class="mock-sub">backup / daily · 42 分钟前</div>
+        </div>
+      </div>
+      <div class="mock-foot">未确认的 Critical 会响铃并按 1 / 5 / 15 分钟阶梯升级</div>
     </div>
-    <div class="feat">
-      <h3>确认闭环</h3>
-      <p>Critical 未确认按阶梯升级响铃；打开 App 即停铃，确认并填写说明才清角标，可回看最近已结束事件。</p>
-    </div>
-    <div class="feat">
-      <h3>Android 原生体验</h3>
-      <p>通知栏动作按钮、点击跳转链接、桌面图标角标、多行小部件，支持应用内下载升级。</p>
-    </div>
-    <div class="feat">
-      <h3>多用户隔离</h3>
-      <p>基于 Study3D ID 登录，每个人只看自己的事件；个人推送令牌一行 curl 即可接入自己的脚本和服务。</p>
-    </div>
-  </div>
+  </section>
 
-  <div class="foot">notifies · <a href="/auth/login?next=/">登录</a></div>
+  <section class="quick">
+    <div class="quick-head"><span>一行 curl，推送到你自己的设备</span><button onclick="copyCmd(this)">复制</button></div>
+    <pre id="cmd">curl -X POST https://notifies.study3d.com/api/notify \
+  -H 'Authorization: Bearer npt_你的推送令牌' \
+  -H 'Content-Type: application/json' \
+  -d '{"source":"myapp","key":"disk-full","severity":"critical","title":"磁盘使用率 95%","body":"node-01 /data"}'</pre>
+  </section>
+
+  <div class="sec-head"><h2>为真正用得上的场景而做</h2><span>FastAPI · SQLite · WebSocket · Android</span></div>
+  <section class="feat-grid">
+    <div class="feat"><h3>实时推送 + 断线补拉</h3><p>WebSocket 实时下发，重连按 seq 补回断线期间的变更，短暂出现过的告警也不会丢；15 分钟轮询兜底。</p></div>
+    <div class="feat"><h3>确认闭环</h3><p>Critical 未确认按阶梯升级响铃，打开 App 即停铃；确认并填写说明才清角标，可回看最近已结束事件。</p></div>
+    <div class="feat"><h3>多租户隔离</h3><p>Study3D ID 登录，每个用户只看自己的事件；推送令牌与 Agent 令牌按人签发、可单独重置或撤销。</p></div>
+    <div class="feat"><h3>Android 原生体验</h3><p>通知栏动作按钮、点击跳转链接、桌面角标与小部件，支持应用内下载升级；服务端开源可自托管。</p></div>
+  </section>
+
+  <section class="cta-band">
+    <div><h2>把告警从日志里捞出来</h2><p>登录控制台，生成个人推送令牌，第一条消息一分钟就能到手机。</p></div>
+    <a class="btn" href="/auth/login?next=/">登录进入控制台</a>
+  </section>
+
+  <footer class="foot">
+    <span>notifies · 开源自托管告警通知</span>
+    <span><a href="https://github.com/tojoevan/notifies" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/tojoevan/notifies#readme" target="_blank" rel="noopener">文档</a> · <a href="/auth/login?next=/">登录</a></span>
+  </footer>
 </div>
+<script>
+function copyCmd(btn){
+  navigator.clipboard.writeText(document.getElementById('cmd').textContent).then(()=>{
+    btn.textContent='已复制'; setTimeout(()=>btn.textContent='复制',1200);
+  });
+}
+</script>
 </body>
 </html>
