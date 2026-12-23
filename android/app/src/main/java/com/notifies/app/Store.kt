@@ -24,6 +24,7 @@ object Store {
     private const val K_SUBS = "subscriptions"
     private const val K_CHANNELS = "channels_cache"
     private const val K_COLLAPSED = "collapsed_sections"
+    private const val K_LEGACY_CLEAN = "legacy_channel_clean"
 
     /** Beta：默认连主站，首次安装无需手填服务器地址。 */
     private const val DEFAULT_SERVER = "https://notifies.study3d.com"
@@ -51,6 +52,27 @@ object Store {
     fun setHistory(ctx: Context, json: String) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
             .putString(K_HISTORY, json).apply()
+    }
+
+    /** 一次性清理旧版本地缓存：消息 v1 之前收到的消息没有 channel（归到 default），统丢弃。 */
+    fun cleanupLegacyMessages(ctx: Context) {
+        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        if (sp.getBoolean(K_LEGACY_CLEAN, false)) return
+        fun clean(raw: String): String = try {
+            val arr = org.json.JSONArray(raw)
+            val out = org.json.JSONArray()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val ch = o.optString("channel")
+                if (ch.isNotBlank() && ch != "default") out.put(o)
+            }
+            out.toString()
+        } catch (_: Exception) { "[]" }
+        sp.edit()
+            .putString(K_EVENTS, clean(sp.getString(K_EVENTS, "[]") ?: "[]"))
+            .putString(K_HISTORY, clean(sp.getString(K_HISTORY, "[]") ?: "[]"))
+            .putBoolean(K_LEGACY_CLEAN, true)
+            .apply()
     }
 
     /** 已处理到的事件变更序号（WS 重连带 since 补拉断线期间错过的变更）。 */

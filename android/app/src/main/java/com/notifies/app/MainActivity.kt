@@ -183,6 +183,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingFocusKey = intent.getStringExtra("focus_key")
+        Store.cleanupLegacyMessages(this)
 
         val pad = 40
         val root = LinearLayout(this).apply {

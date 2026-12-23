@@ -93,6 +93,7 @@ class NotifyService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        Store.cleanupLegacyMessages(this)
         notifyState()
         Notif.createChannels(this)
         startForeground(1, foregroundNotification())
