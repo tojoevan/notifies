@@ -1076,6 +1076,18 @@ async def put_subscription(channel: str, body: SubscriptionIn,
             "label": label, "updated_at": ts}
 
 
+@app.delete("/api/subscriptions/{channel}")
+async def delete_subscription(channel: str, user: dict = Depends(require_personal_user)):
+    if not _CHANNEL_RE.match(channel):
+        return JSONResponse({"error": "bad channel"}, status_code=400)
+    with _lock:
+        _conn.execute(
+            "DELETE FROM subscriptions WHERE owner=? AND device_id='' AND channel=?",
+            (user["sub"], channel))
+        _conn.commit()
+    return {"channel": channel, "deleted": True}
+
+
 @app.get("/api/poll")
 async def poll(since: int | None = None, user: dict = Depends(require_personal_user)):
     """保底轮询：一次请求拿到当前 active 快照 + 游标 + 断线期间变更，供 App 后台兜底拉取。"""

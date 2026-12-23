@@ -256,6 +256,18 @@ object Store {
         setSubscriptions(ctx, subs.toString())
     }
 
+    /** 删除单个通道的订阅配置与缓存（不影响已有消息）。 */
+    fun removeSubscription(ctx: Context, channel: String) {
+        val subs = subscriptions(ctx)
+        subs.remove(channel)
+        setSubscriptions(ctx, subs.toString())
+        val cache = channelCache(ctx)
+        if (cache.has(channel)) {
+            cache.remove(channel)
+            setChannelCache(ctx, cache.toString())
+        }
+    }
+
     /** 是否属于需要提醒的通道：已订阅且未关闭该通道通知。 */
     fun isAlerting(ctx: Context, e: org.json.JSONObject): Boolean {
         val ch = e.optString("channel").ifBlank { "default" }

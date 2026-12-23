@@ -67,6 +67,22 @@ class NotifyService : Service() {
                 } catch (e: Exception) { Log.w(TAG, "saveSubscription failed: ${e.message}") }
             }.start()
         }
+
+        /** 删除单个通道订阅：先清本地，再异步同步删除服务端配置（不影响已有消息）。 */
+        fun deleteSubscription(ctx: Context, channel: String) {
+            Store.removeSubscription(ctx, channel)
+            val server = Store.server(ctx).trimEnd('/')
+            val token = Store.token(ctx)
+            if (server.isBlank() || token.isBlank()) return
+            Thread {
+                try {
+                    val req = Request.Builder().url("$server/api/subscriptions/$channel")
+                        .header("Authorization", "Bearer $token")
+                        .delete().build()
+                    OkHttpClient().newCall(req).execute().close()
+                } catch (e: Exception) { Log.w(TAG, "deleteSubscription failed: ${e.message}") }
+            }.start()
+        }
     }
 
     private val main = Handler(Looper.getMainLooper())

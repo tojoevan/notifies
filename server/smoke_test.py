@@ -106,6 +106,19 @@ def main():
         ok(r.status_code == 200, "限流按用户隔离")
         srv.RATE_LIMIT = old_limit
 
+        # 订阅删除与隔离
+        ok(c.put("/api/subscriptions/infra", headers=A,
+                 json={"subscribed": True, "prefs": {"notify": True}, "label": "基础设施"}).status_code == 200,
+           "put subscription")
+        ok(c.put("/api/subscriptions/infra", headers=B,
+                 json={"subscribed": True, "prefs": {}}).status_code == 200, "put subscription B")
+        ok(c.get("/api/subscriptions", headers=A).json()["items"]["infra"]["label"] == "基础设施",
+           "get subscription label")
+        ok(c.delete("/api/subscriptions/infra", headers=A).status_code == 200, "delete subscription")
+        ok("infra" not in c.get("/api/subscriptions", headers=A).json()["items"], "subscription deleted")
+        ok("infra" in c.get("/api/subscriptions", headers=B).json()["items"], "delete 不影响他人订阅")
+        ok(c.delete("/api/subscriptions/BAD!", headers=A).status_code == 400, "delete 非法通道 400")
+
     print(f"ALL SMOKE TESTS PASSED ({checks} checks)")
 
 

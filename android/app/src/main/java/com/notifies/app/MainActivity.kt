@@ -904,7 +904,30 @@ class MainActivity : Activity() {
             addView(nameIn)
             addView(notifyCb); addView(bypassCb)
         }
-        AlertDialog.Builder(this)
+        lateinit var dlg: AlertDialog
+        if (channel != "default") {
+            box.addView(TextView(this).apply {
+                text = "删除通道"
+                textSize = 14f
+                setTextColor(0xFFD92D20.toInt())
+                setPadding(0, dp(18), 0, dp(4))
+                setOnClickListener {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("删除通道「$label」？")
+                        .setMessage("仅删除该通道的订阅、显示名称与提醒策略，已有消息不受影响；后续消息仍会静默进入「草稿」段。")
+                        .setNegativeButton("取消", null)
+                        .setPositiveButton("删除") { _, _ ->
+                            NotifyService.deleteSubscription(this@MainActivity, channel)
+                            dlg.dismiss()
+                            renderPending()
+                            renderChannels()
+                            Toast.makeText(this@MainActivity, "已删除通道「$label」", Toast.LENGTH_SHORT).show()
+                        }
+                        .show()
+                }
+            })
+        }
+        dlg = AlertDialog.Builder(this)
             .setTitle(label)
             .setView(ScrollView(this).apply { addView(box) })
             .setNegativeButton("取消", null)
@@ -916,7 +939,8 @@ class MainActivity : Activity() {
                 val newLabel = nameIn.text.toString().trim().take(24).let { if (it == channel) "" else it }
                 saveChannel(channel, Store.isSubscribed(this, channel), p, newLabel)
             }
-            .show()
+            .create()
+        dlg.show()
     }
 
     /** 关于页版本：常态只显示当前版本一行；有新版本时追加蓝色「新版本：x · 点击更新」。 */
