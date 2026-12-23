@@ -28,6 +28,7 @@ import android.widget.NumberPicker
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.webkit.WebView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONArray
 import org.json.JSONObject
@@ -406,6 +407,38 @@ class MainActivity : Activity() {
         }
         pageAbout.addView(sectionTitle("版本"))
         pageAbout.addView(card().apply { addView(updateView); addView(refresh); addView(download) })
+        pageAbout.addView(sectionTitle("许可证"))
+        val svg = assets.open("license-mitnc.svg").bufferedReader().use { it.readText() }
+        pageAbout.addView(card().apply {
+            addView(WebView(this@MainActivity).apply {
+                setBackgroundColor(0)
+                isClickable = false
+                isFocusable = false
+                settings.blockNetworkLoads = true
+                loadDataWithBaseURL(null,
+                    "<html><body style='margin:0;background:transparent'>$svg</body></html>",
+                    "text/html", "utf-8", null)
+                layoutParams = LinearLayout.LayoutParams(dp(120), dp(20))
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "源码开放 / 自托管 · MITNC-1.0（MIT + NO CLAUDE，非 OSI 认证开源许可证）"
+                textSize = 12f
+                setTextColor(cMuted)
+                setPadding(0, dp(8), 0, 0)
+            })
+            addView(TextView(this@MainActivity).apply {
+                text = "查看 MITNC-1.0 协议全文 →"
+                textSize = 12f
+                setTextColor(cAccent)
+                setPadding(0, dp(8), 0, 0)
+            })
+            setOnClickListener {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://github.com/the-shop/mitnc/blob/main/LICENSE")))
+                } catch (_: Exception) {}
+            }
+        })
         pageAbout.addView(hint)
 
         fun scrollOf(v: View): ScrollView = ScrollView(this).apply {
