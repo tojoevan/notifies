@@ -16,10 +16,9 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** GitHub Releases 版本检查 + App 内后台下载 APK 并调起安装（不跳浏览器）。 */
+/** 自有服务器版本检查 + App 内后台下载 APK 并调起安装（不跳浏览器）。 */
 object Updater {
     private const val TAG = "notifies"
-    private const val API = "https://api.github.com/repos/tojoevan/notifies/releases/latest"
     private const val FALLBACK_URL = "https://github.com/tojoevan/notifies/releases"
 
     data class Result(
@@ -36,31 +35,30 @@ object Updater {
         val main = Handler(Looper.getMainLooper())
         Thread {
             var result = Result(current, null, false, FALLBACK_URL, null)
-            try {
-                val req = Request.Builder().url(API)
-                    .header("Accept", "application/vnd.github+json")
-                    .header("User-Agent", "notifies-android").build()
-                OkHttpClient().newCall(req).execute().use { resp ->
-                    if (resp.isSuccessful) {
-                        val j = JSONObject(resp.body?.string() ?: "{}")
-                        val latest = j.optString("tag_name").removePrefix("v")
-                        val url = j.optString("html_url").ifBlank { FALLBACK_URL }
-                        var apk: String? = null
-                        val assets = j.optJSONArray("assets")
-                        if (assets != null) for (i in 0 until assets.length()) {
-                            val a = assets.getJSONObject(i)
-                            if (a.optString("name").endsWith(".apk")) {
-                                apk = a.optString("browser_download_url")
-                                break
+            // 以自有服务器托管的最新 APK 为准
+            val server = Store.server(ctx).trimEnd('/')
+            val token = Store.token(ctx)
+            if (server.isNotBlank() && token.isNotBlank()) {
+                try {
+                    val sreq = Request.Builder().url("$server/api/apk")
+                        .header("Authorization", "Bearer $token")
+                        .header("Accept", "application/json").build()
+                    OkHttpClient().newCall(sreq).execute().use { resp ->
+                        if (resp.isSuccessful) {
+                            val j = JSONObject(resp.body?.string() ?: "{}")
+                            val latest = j.optString("version").removePrefix("v")
+                            if (latest.isNotBlank()) {
+                                result = Result(current, latest, newer(latest, current), "$server/download", "$server/download")
+                                main.post { cb(result) }
+                                return@Thread
                             }
                         }
-                        val hasUpdate = latest.isNotBlank() && newer(latest, current)
-                        result = Result(current, latest.ifBlank { null }, hasUpdate, url, apk)
                     }
+                } catch (e: Exception) {
+                    Log.w(TAG, "server update check failed: ${e.message}")
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "update check failed: ${e.message}")
             }
+            // GitHub Release 已停更且版本更旧，不再作为回退源，避免误报「已是最新」
             main.post { cb(result) }
         }.start()
     }

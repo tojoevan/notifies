@@ -68,7 +68,8 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
   -d '{"source":"workbench","key":"gxy66-offline","severity":"critical","title":"GXY_66 离线"}'
 ```
 
-- **点击跳转与动作按钮**：`click_url` 为点击通知打开的链接（App 未配置时点击打开 App 并定位到该条）；`actions` 为按钮数组，`{"label":"打开日志","url":"https://..."}` 打开链接，带 `method`（GET/POST/PUT/DELETE，可配 `body` 文本）则在后台发送 HTTP 请求：
+- **点击跳转与动作按钮**：`click_url` 为点击通知打开的链接（App 未配置时点击打开 App 并定位到该条）；`actions` 为按钮数组（最多 5 项，白名单）：`{"type":"open_url","label":"查看","url":"https://..."}` 打开链接（兼容旧写法 `{label,url}`，带 `method` GET/POST/PUT/DELETE + `body` 时后台发送 HTTP），`{"type":"ack","label":"确认"}` 无副作用（App 本来就有固定确认按钮）；未知 type 忽略。
+- **消息 v1 扩展字段（均可选，向后兼容）**：`channel`（通道，小写字母数字 `._-`，≤32 位，缺省 `default`；订阅与首页分段单位）、`channel_label`（通道显示名）、`kind`（`<领域>.<事件>`，如 `infra.host_offline`；未知按通用模板展示）、`summary`（一句话结论，通知正文优先取它）、`fields`（自由字段数组 `[{label,value,format?}]`，format: text/code/time/duration，最多 10 项）、`group`/`group_label`（聚合键，供小部件/折叠归组）。`mode` 缺省 `state`：同 `source+key` 更新合并、可 `/api/resolved` 或 ack 消除；`mode:"event"` 为一次性事件（不传 `key` 自动生成 `evt_...` 且每次新建，不可消除）：
 
 ```json
 {
@@ -103,10 +104,14 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | GET/POST | `/api/push-token` | 查看自己的推送令牌列表（id/名称/生成/最近使用） / 新建命名令牌（`{name}`，明文仅返回一次，最多 10 个） |
 | POST | `/api/push-token/{id}/reset` | 重置指定令牌：旧值立即失效，沿用名称返回新令牌（明文仅返回一次） |
 | DELETE | `/api/push-token/{id}` | 删除指定令牌（立即失效）；`DELETE /api/push-token` 仍可撤销自己全部令牌 |
-| POST | `/api/notify` | 发送事件：`source,key,severity,title,body,data`，可选 `click_url`（点击通知打开链接）与 `actions`（动作按钮，最多 3 项，App 显示前 2 项 + 确认）；服务令牌另需 `owner`；同用户同 `source+key` 更新不新建 |
+| POST | `/api/notify` | 发送事件：必填 `source,severity,title`；`key`（缺省自动生成并视为一次性事件）；消息 v1 可选 `channel,channel_label,kind,mode,summary,fields,group,group_label`；`body,data,click_url,actions`（动作白名单，最多 5 项）保留；服务令牌另需 `owner`；`mode=state`（缺省）同用户同 `source+key` 更新不新建，`mode=event` 每次新建 |
+| GET | `/api/channels` | 频道目录：从事件聚合 `channel,label,message_count,active_count,last_at,subscribed`（账号级订阅；未显式订阅时仅 `default` 视为已订阅） |
+| GET | `/api/subscriptions` | 账号级订阅与每通道策略：`{items:{channel:{subscribed,prefs:{notify,bypassQuiet},updated_at}}}`（`device_id=''` 全设备共用，预留设备级覆盖） |
+| PUT | `/api/subscriptions/{channel}` | 设置单通道订阅/策略：`{subscribed,prefs}`，服务端按时间 LWW 覆盖，多端同步 |
 | POST | `/api/ack` | 确认自己的事件：`{source,key,note}` |
 | POST | `/api/resolved` | 恢复自己的事件：`{source,key}` |
 | GET | `/api/events?state=active` | 自己的事件列表；带 `?since=<seq>` 返回该序号之后的全部变更（含已 ack/resolved），供断线补拉 |
+| GET | `/api/history?limit=100` | 最近已结束（ack/resolved）事件，按 seq 倒序；App 新装/换机/升级后一次性补齐归档 |
 | GET | `/api/poll?since=<seq>` | 保底轮询：一次返回 `{seq, active, changes}`，供 App 后台断线兜底 |
 | GET | `/api/stats` | 自己的 `{badge, critical}` 角标统计 |
 | GET | `/api/apk` / `/download` | 最新 APK 信息 / 下载 |
@@ -129,7 +134,8 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 ## 已知限制（第一版刻意不做）
 
 - 状态机简化为 `active → ack/resolved`，delivered/read 按设备记录留待后续
-- 移动端最后一公里用前台服务 + WebSocket 保活（25s 心跳 + 网络恢复即时重连）；进程被杀/WS 断开时由 WorkManager 每 15 分钟拉 `/api/poll` 兜底补通知、角标与小部件；APNs/厂商通道留待后续
+- 移动端最后一公里用前台服务 + WebSocket 保活（60s 心跳 + 网络恢复即时重连）；进程被杀/WS 断开时由 WorkManager 每 15 分钟拉 `/api/poll` 兜底补通知、角标与小部件；APNs/厂商通道留待后续
+- App「服务」页可配置静默时段（支持跨零点，默认 23:00–07:00，默认关闭）：静默时只免响铃/震动，通知栏条目、角标与待确认列表照常保留；「紧急告警穿透」默认开启，critical 仍会响铃
 - 升级阶梯默认 1/5/15 分钟（可用 `NOTIFIES_ESCALATE_STEPS` 调整）
 - 健康检查：`GET /health` 返回 `{"ok": true}`，可用于外部探活
 

@@ -4,6 +4,7 @@ import hashlib
 from collections import deque
 import json
 import os
+import re
 import secrets
 import sqlite3
 import threading
@@ -101,6 +102,29 @@ if "click_url" not in _ev_cols:
     _conn.execute("ALTER TABLE events ADD COLUMN click_url TEXT")
 if "actions" not in _ev_cols:
     _conn.execute("ALTER TABLE events ADD COLUMN actions TEXT")
+# 消息 v1 字段（channel/kind/mode/summary/fields/group）；beta 阶段迁移时丢弃旧事件，不做回填
+if "channel" not in _ev_cols:
+    for ddl in (
+        "ALTER TABLE events ADD COLUMN channel TEXT NOT NULL DEFAULT 'default'",
+        "ALTER TABLE events ADD COLUMN channel_label TEXT",
+        "ALTER TABLE events ADD COLUMN kind TEXT",
+        "ALTER TABLE events ADD COLUMN mode TEXT NOT NULL DEFAULT 'state'",
+        "ALTER TABLE events ADD COLUMN summary TEXT",
+        "ALTER TABLE events ADD COLUMN fields TEXT",
+        "ALTER TABLE events ADD COLUMN group_key TEXT",
+        "ALTER TABLE events ADD COLUMN group_label TEXT",
+    ):
+        _conn.execute(ddl)
+    _conn.execute("DELETE FROM events")
+_conn.execute("""CREATE TABLE IF NOT EXISTS subscriptions (
+    owner TEXT NOT NULL,
+    device_id TEXT NOT NULL DEFAULT '',
+    channel TEXT NOT NULL,
+    subscribed INTEGER NOT NULL DEFAULT 1,
+    prefs TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner, device_id, channel))""")
+_conn.commit()
 _conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
     sid TEXT PRIMARY KEY, sub TEXT, username TEXT, name TEXT, email TEXT,
     id_token TEXT, created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
@@ -115,7 +139,10 @@ _conn.execute("""CREATE TABLE IF NOT EXISTS device_tokens (
     created_at REAL NOT NULL, expires_at REAL NOT NULL)""")
 _conn.execute("""CREATE TABLE IF NOT EXISTS push_tokens (
     token_hash TEXT PRIMARY KEY, sub TEXT NOT NULL, username TEXT, name TEXT, email TEXT,
-    created_at REAL NOT NULL, last_used_at REAL)""")
+    token_name TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL, last_used_at REAL)""")
+_pt_cols = {r[1] for r in _conn.execute("PRAGMA table_info(push_tokens)").fetchall()}
+if "token_name" not in _pt_cols:
+    _conn.execute("ALTER TABLE push_tokens ADD COLUMN token_name TEXT NOT NULL DEFAULT ''")
 _conn.commit()
 
 
@@ -132,6 +159,19 @@ def row2dict(r):
         d["actions"] = json.loads(d.get("actions") or "[]")
     except Exception:
         d["actions"] = []
+    d["channel"] = d.get("channel") or "default"
+    d["channel_label"] = d.get("channel_label") or ""
+    d["kind"] = d.get("kind") or ""
+    d["mode"] = d.get("mode") or "state"
+    d["summary"] = d.get("summary") or ""
+    d["group"] = d.get("group_key") or ""
+    d["group_label"] = d.get("group_label") or ""
+    d.pop("group_key", None)
+    try:
+        f = json.loads(d.get("fields") or "[]")
+        d["fields"] = f if isinstance(f, list) else []
+    except Exception:
+        d["fields"] = []
     return d
 
 
@@ -168,43 +208,93 @@ class Hub:
 hub = Hub()
 
 
+class PushTokenIn(BaseModel):
+    name: str = ""
+
+
 class NotifyIn(BaseModel):
     source: str = "test"
-    key: str
+    key: str = ""
     severity: str
     title: str
     body: str = ""
     data: dict = {}
-    # 点击通知打开的外部链接（http/https），以及最多 3 个通知动作按钮
+    # 消息 v1：channel（订阅与分段单位）、kind（<领域>.<事件>）、mode（state|event）、
+    # summary（一句话结论）、fields（自由字段数组）、group（聚合键，可选）
+    channel: str = "default"
+    channel_label: str = ""
+    kind: str = ""
+    mode: str = "state"
+    summary: str = ""
+    fields: list[dict] = []
+    group: str = ""
+    group_label: str = ""
+    # 点击通知打开的外部链接（http/https），以及最多 5 个通知动作按钮
     click_url: str = ""
     actions: list[dict] = []
     # 仅服务令牌（client_credentials）需要显式指定归属用户 sub；用户令牌忽略该字段
     owner: str | None = None
 
 
+class SubscriptionIn(BaseModel):
+    subscribed: bool = True
+    prefs: dict = {}
+
+
 def _is_http_url(u: str) -> bool:
     return u.startswith("http://") or u.startswith("https://")
 
 
-def _normalize_actions(items) -> list[dict]:
+_CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
+_KIND_RE = re.compile(r"^[a-z0-9_]+(\.[a-z0-9_]+)+$")
+_FIELD_FORMATS = {"text", "code", "time", "duration"}
+_SUB_PREF_KEYS = ("notify", "bypassQuiet")
+
+
+def _normalize_fields(items) -> list[dict]:
     out = []
     for it in (items or []):
-        if len(out) >= 3:
+        if len(out) >= 10:
             break
         if not isinstance(it, dict):
             continue
+        label = str(it.get("label") or "").strip()[:24]
+        value = str(it.get("value") if it.get("value") is not None else "").strip()[:200]
+        if not label and not value:
+            continue
+        fmt = str(it.get("format") or "text").strip().lower()
+        if fmt not in _FIELD_FORMATS:
+            fmt = "text"
+        out.append({"label": label, "value": value, "format": fmt})
+    return out
+
+
+def _normalize_actions(items) -> list[dict]:
+    """动作白名单：ack / open_url；兼容旧版 {label,url,method} 写法；未知类型忽略。"""
+    out = []
+    for it in (items or []):
+        if len(out) >= 5:
+            break
+        if not isinstance(it, dict):
+            continue
+        typ = str(it.get("type") or "").strip().lower()
         label = str(it.get("label") or "").strip()[:20]
         url = str(it.get("url") or "").strip()
-        if not label or not _is_http_url(url):
-            continue
         method = str(it.get("method") or "").strip().upper()
-        if method in ("GET", "POST", "PUT", "DELETE"):
-            act = {"label": label, "url": url, "method": method, "action": "http"}
-            if method != "GET" and it.get("body") is not None:
-                act["body"] = str(it.get("body"))[:2000]
-        else:
-            act = {"label": label, "url": url, "action": "view"}
-        out.append(act)
+        if typ == "ack":
+            out.append({"type": "ack", "label": label or "确认", "action": "ack"})
+            continue
+        if typ in ("", "open", "open_url") or method in ("GET", "POST", "PUT", "DELETE"):
+            if not label or not _is_http_url(url):
+                continue
+            if method and method != "GET":
+                act = {"type": "open_url", "label": label, "url": url,
+                       "method": method, "action": "http"}
+                if it.get("body") is not None:
+                    act["body"] = str(it.get("body"))[:2000]
+            else:
+                act = {"type": "open_url", "label": label, "url": url, "action": "view"}
+            out.append(act)
     return out
 
 
@@ -506,32 +596,92 @@ async def me(user: dict = Depends(require_user)):
     return user
 
 
+MAX_PUSH_TOKENS = 10  # 每用户最多保留的推送令牌数（命名区分用途）
+
+
+def _pt_item(r) -> dict:
+    return {"id": r["id"], "name": r["token_name"] or "未命名",
+            "created_at": r["created_at"], "last_used_at": r["last_used_at"]}
+
+
+def _new_push_token() -> tuple[str, str]:
+    token = "npt_" + secrets.token_urlsafe(32)
+    return token, _hash_token(token)
+
+
 @app.get("/api/push-token")
 async def push_token_status(user: dict = Depends(require_personal_user)):
     with _lock:
-        row = _conn.execute(
-            "SELECT created_at, last_used_at FROM push_tokens WHERE sub=?", (user["sub"],)).fetchone()
-    return {"exists": bool(row),
-            "created_at": row["created_at"] if row else None,
-            "last_used_at": row["last_used_at"] if row else None}
+        rows = _conn.execute(
+            "SELECT rowid AS id, token_name, created_at, last_used_at "
+            "FROM push_tokens WHERE sub=? ORDER BY created_at, rowid",
+            (user["sub"],)).fetchall()
+    items = [_pt_item(r) for r in rows]
+    return {"exists": bool(items), "items": items,
+            "created_at": items[0]["created_at"] if items else None,
+            "last_used_at": max((i["last_used_at"] or 0 for i in items), default=None) or None}
 
 
 @app.post("/api/push-token")
-async def push_token_create(user: dict = Depends(require_personal_user)):
-    """生成/重置当前用户的推送令牌（旧令牌立即失效，明文仅返回一次）。"""
-    token = "npt_" + secrets.token_urlsafe(32)
+async def push_token_create(body: PushTokenIn | None = None,
+                            user: dict = Depends(require_personal_user)):
+    """新建命名推送令牌（明文仅返回一次）。多个令牌独立，互不影响。"""
+    name = ((body.name if body else "") or "").strip()[:40] or "默认令牌"
+    token, token_hash = _new_push_token()
     ts = time.time()
     with _lock:
-        _conn.execute("DELETE FROM push_tokens WHERE sub=?", (user["sub"],))
+        n = _conn.execute(
+            "SELECT COUNT(*) AS c FROM push_tokens WHERE sub=?", (user["sub"],)).fetchone()["c"]
+        if n >= MAX_PUSH_TOKENS:
+            return JSONResponse(
+                {"error": f"推送令牌最多 {MAX_PUSH_TOKENS} 个，请先删除不用的"},
+                status_code=400)
         _conn.execute(
-            "INSERT INTO push_tokens(token_hash,sub,username,name,email,created_at) VALUES(?,?,?,?,?,?)",
-            (_hash_token(token), user["sub"], user["username"], user["name"], user["email"], ts))
+            "INSERT INTO push_tokens(token_hash,sub,username,name,email,token_name,created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (token_hash, user["sub"], user["username"], user["name"], user["email"], name, ts))
+        row_id = _conn.execute("SELECT last_insert_rowid() AS id").fetchone()["id"]
         _conn.commit()
-    return {"token": token, "created_at": ts}
+    return {"id": row_id, "name": name, "token": token, "created_at": ts}
+
+
+@app.post("/api/push-token/{token_id}/reset")
+async def push_token_reset(token_id: int, user: dict = Depends(require_personal_user)):
+    """重置指定令牌：旧明文立即失效，沿用原名称返回新令牌（明文仅返回一次）。"""
+    token, token_hash = _new_push_token()
+    ts = time.time()
+    with _lock:
+        row = _conn.execute(
+            "SELECT * FROM push_tokens WHERE rowid=? AND sub=?",
+            (token_id, user["sub"])).fetchone()
+        if not row:
+            return JSONResponse({"error": "令牌不存在"}, status_code=404)
+        _conn.execute("DELETE FROM push_tokens WHERE rowid=?", (token_id,))
+        _conn.execute(
+            "INSERT INTO push_tokens(token_hash,sub,username,name,email,token_name,created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (token_hash, row["sub"], row["username"], row["name"], row["email"],
+             row["token_name"], ts))
+        new_id = _conn.execute("SELECT last_insert_rowid() AS id").fetchone()["id"]
+        _conn.commit()
+    return {"id": new_id, "name": row["token_name"] or "未命名",
+            "token": token, "created_at": ts}
+
+
+@app.delete("/api/push-token/{token_id}")
+async def push_token_delete_one(token_id: int, user: dict = Depends(require_personal_user)):
+    with _lock:
+        cur = _conn.execute(
+            "DELETE FROM push_tokens WHERE rowid=? AND sub=?", (token_id, user["sub"]))
+        _conn.commit()
+    if not cur.rowcount:
+        return JSONResponse({"error": "令牌不存在"}, status_code=404)
+    return {"ok": True}
 
 
 @app.delete("/api/push-token")
 async def push_token_delete(user: dict = Depends(require_personal_user)):
+    """撤销当前用户的全部推送令牌。"""
     with _lock:
         _conn.execute("DELETE FROM push_tokens WHERE sub=?", (user["sub"],))
         _conn.commit()
@@ -547,6 +697,18 @@ async def notify(n: NotifyIn, user: dict = Depends(require_user)):
     click_url = (n.click_url or "").strip()
     if click_url and not _is_http_url(click_url):
         return JSONResponse({"error": "click_url 需以 http:// 或 https:// 开头"}, status_code=400)
+    channel = (n.channel or "default").strip() or "default"
+    if not _CHANNEL_RE.match(channel):
+        return JSONResponse({"error": "bad channel（小写字母数字 . _ -，1-32 位）"}, status_code=400)
+    channel_label = (n.channel_label or "").strip()[:24]
+    kind = (n.kind or "").strip()[:48]
+    if kind and not _KIND_RE.match(kind):
+        return JSONResponse({"error": "bad kind（格式：<领域>.<事件>，如 infra.host_offline）"}, status_code=400)
+    mode = "event" if (n.mode or "state").strip().lower() == "event" else "state"
+    summary = (n.summary or "").strip()[:500]
+    group_key = (n.group or "").strip()[:64]
+    group_label = (n.group_label or "").strip()[:24]
+    fields = _normalize_fields(n.fields)
     actions = _normalize_actions(n.actions)
     if user.get("service"):
         owner = (n.owner or "").strip()
@@ -562,34 +724,56 @@ async def notify(n: NotifyIn, user: dict = Depends(require_user)):
             {"error": f"推送过于频繁，请 {wait} 秒后再试（每分钟最多 {RATE_LIMIT} 条）"},
             status_code=429, headers={"Retry-After": str(wait)})
     ts = now()
+    key = (n.key or "").strip()[:128]
+    if not key:
+        key = "evt_" + secrets.token_hex(4)
+        mode = "event"
     with _lock:
         seq = _next_seq()
+        if mode == "event":
+            # 一次性事件：不合并，同 key 已存在时自动加后缀保证每次新建
+            base = key
+            i = 0
+            while _conn.execute(
+                "SELECT 1 FROM events WHERE owner=? AND source=? AND key=?",
+                (owner, n.source, key)).fetchone():
+                i += 1
+                key = f"{base}-{i}" if i > 1 else f"{base}-{secrets.token_hex(2)}"
+                if i > 50:
+                    key = base + "-" + secrets.token_hex(4)
+                    break
         old = _conn.execute(
             "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
-            (owner, n.source, n.key)).fetchone()
-        if old and old["state"] == "active":
-            # 同一 key 更新：保留创建时间与升级进度，刷新描述
+            (owner, n.source, key)).fetchone()
+        if mode == "state" and old and old["state"] == "active":
+            # 同一 key 更新：保留创建时间与升级进度，刷新描述与结构化字段
             _conn.execute(
-                "UPDATE events SET title=?,body=?,data=?,click_url=?,actions=?,updated_at=?,seq=? "
-                "WHERE owner=? AND source=? AND key=?",
-                (n.title, n.body, json.dumps(n.data), click_url, json.dumps(actions, ensure_ascii=False),
-                 ts, seq, owner, n.source, n.key))
-            kind = "update"
+                "UPDATE events SET title=?,summary=?,body=?,data=?,click_url=?,actions=?,"
+                "channel=?,channel_label=?,kind=?,mode='state',fields=?,group_key=?,group_label=?,"
+                "updated_at=?,seq=? WHERE owner=? AND source=? AND key=?",
+                (n.title, summary, n.body, json.dumps(n.data), click_url,
+                 json.dumps(actions, ensure_ascii=False), channel, channel_label, kind,
+                 json.dumps(fields, ensure_ascii=False), group_key, group_label, ts, seq,
+                 owner, n.source, key))
+            kind_out = "update"
         else:
             # 新建或已结束的 key 重新激活：重置升级进度
             _conn.execute(
                 "INSERT OR REPLACE INTO events"
-                "(owner,source,key,severity,title,body,data,click_url,actions,state,escalate,seq,"
-                "created_at,updated_at,acked_at,ack_note) "
-                "VALUES (?,?,?,?,?,?,?,?,?,'active',0,?,?,?,NULL,NULL)",
-                (owner, n.source, n.key, n.severity, n.title, n.body, json.dumps(n.data),
-                 click_url, json.dumps(actions, ensure_ascii=False), seq, ts, ts))
-            kind = "new"
+                "(owner,source,key,severity,title,summary,body,data,click_url,actions,"
+                "channel,channel_label,kind,mode,fields,group_key,group_label,"
+                "state,escalate,seq,created_at,updated_at,acked_at,ack_note) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',0,?,?,?,NULL,NULL)",
+                (owner, n.source, key, n.severity, n.title, summary, n.body, json.dumps(n.data),
+                 click_url, json.dumps(actions, ensure_ascii=False), channel, channel_label, kind,
+                 mode, json.dumps(fields, ensure_ascii=False), group_key, group_label,
+                 seq, ts, ts))
+            kind_out = "new"
         _conn.commit()
         row = _conn.execute(
             "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
-            (owner, n.source, n.key)).fetchone()
-    await hub.broadcast({"type": kind, "event": row2dict(row)}, owner)
+            (owner, n.source, key)).fetchone()
+    await hub.broadcast({"type": kind_out, "event": row2dict(row)}, owner)
     return row2dict(row)
 
 
@@ -652,6 +836,82 @@ async def events(state: str | None = None, since: int | None = None,
             rows = _conn.execute(
                 "SELECT * FROM events WHERE owner=? ORDER BY created_at DESC", (owner,)).fetchall()
     return [row2dict(r) for r in rows]
+
+
+@app.get("/api/history")
+async def history(limit: int = 100, user: dict = Depends(require_personal_user)):
+    """最近已结束（ack/resolved）事件，按 seq 倒序；供 App/Web 补全归档（含新装/换机）。"""
+    owner = user["sub"]
+    n = max(1, min(limit, 200))
+    with _lock:
+        rows = _conn.execute(
+            "SELECT * FROM events WHERE owner=? AND state!='active' ORDER BY seq DESC LIMIT ?",
+            (owner, n)).fetchall()
+    return [row2dict(r) for r in rows]
+
+
+@app.get("/api/channels")
+async def channels(user: dict = Depends(require_personal_user)):
+    """频道目录：从事件聚合（label 取最近非空值、消息数、待确认数、最近时间）+ 账号级订阅状态。"""
+    owner = user["sub"]
+    with _lock:
+        rows = _conn.execute(
+            "SELECT channel, COALESCE(MAX(NULLIF(channel_label,'')),'') AS label, "
+            "COUNT(*) AS message_count, "
+            "SUM(CASE WHEN state='active' THEN 1 ELSE 0 END) AS active_count, "
+            "MAX(created_at) AS last_at "
+            "FROM events WHERE owner=? GROUP BY channel ORDER BY last_at DESC", (owner,)).fetchall()
+        subs = {r["channel"]: bool(r["subscribed"]) for r in _conn.execute(
+            "SELECT channel, subscribed FROM subscriptions WHERE owner=? AND device_id=''",
+            (owner,)).fetchall()}
+    out = []
+    for r in rows:
+        ch = r["channel"]
+        out.append({
+            "channel": ch,
+            "label": r["label"] or ch,
+            "message_count": r["message_count"],
+            "active_count": r["active_count"],
+            "last_at": r["last_at"],
+            # 未在 subscriptions 中出现的通道：default 隐式订阅，其余默认未订阅（进草稿）
+            "subscribed": subs.get(ch, ch == "default"),
+        })
+    return {"channels": out}
+
+
+@app.get("/api/subscriptions")
+async def get_subscriptions(user: dict = Depends(require_personal_user)):
+    owner = user["sub"]
+    with _lock:
+        rows = _conn.execute(
+            "SELECT * FROM subscriptions WHERE owner=? AND device_id=''", (owner,)).fetchall()
+    items = {}
+    for r in rows:
+        try:
+            prefs = json.loads(r["prefs"] or "{}")
+        except Exception:
+            prefs = {}
+        items[r["channel"]] = {"subscribed": bool(r["subscribed"]), "prefs": prefs,
+                               "updated_at": r["updated_at"]}
+    return {"items": items}
+
+
+@app.put("/api/subscriptions/{channel}")
+async def put_subscription(channel: str, body: SubscriptionIn,
+                           user: dict = Depends(require_personal_user)):
+    if not _CHANNEL_RE.match(channel):
+        return JSONResponse({"error": "bad channel"}, status_code=400)
+    prefs = body.prefs if isinstance(body.prefs, dict) else {}
+    clean = {k: bool(v) for k, v in prefs.items() if k in _SUB_PREF_KEYS}
+    ts = now()
+    with _lock:
+        _conn.execute(
+            "INSERT OR REPLACE INTO subscriptions(owner,device_id,channel,subscribed,prefs,updated_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (user["sub"], "", channel, 1 if body.subscribed else 0,
+             json.dumps(clean, ensure_ascii=False), ts))
+        _conn.commit()
+    return {"channel": channel, "subscribed": body.subscribed, "prefs": clean, "updated_at": ts}
 
 
 @app.get("/api/poll")

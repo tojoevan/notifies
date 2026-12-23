@@ -21,6 +21,11 @@
   .stat b{font-size:24px;display:block}.stat span{color:var(--mut);font-size:12px}
   .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:20px}
   .panel h2{font-size:14px;margin:0 0 14px;color:var(--mut);font-weight:600}
+  .pt-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
+  .pt-item:last-child{border-bottom:0}
+  .pt-main{min-width:0}.pt-main b{display:block;word-break:break-all}
+  .pt-main span{color:var(--mut);font-size:12px}
+  .pt-acts{display:flex;gap:6px;flex:none}
   .row{display:flex;gap:10px;flex-wrap:wrap}
   button{cursor:pointer;border:0;border-radius:8px;padding:10px 16px;font-size:13px;font-weight:600;color:#fff}
   .critical{background:#e5484d}.warn{background:#f5a524}.info{background:#3e63dd}
@@ -39,6 +44,14 @@
   .pill.active{color:#b45309}.pill.ack{color:#1a7f37}.pill.resolved{color:var(--mut)}
   .pill .esc{color:#c0353a;font-weight:700}
   .empty{color:var(--mut);text-align:center;padding:24px}
+  .summary{display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--mut);font-size:12px;margin:-6px 0 16px}
+  .summary b{color:var(--txt);font-weight:600}
+  .trend{display:flex;align-items:flex-end;gap:6px;height:110px;padding-top:18px}
+  .tb{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;cursor:default}
+  .tb-v{font-size:10px;color:var(--mut);white-space:nowrap}
+  .tb-bar{width:100%;max-width:36px;background:#f5a524;border-radius:4px 4px 0 0}
+  .tb-lbl{font-size:11px;color:var(--mut);white-space:nowrap}
+  .trend-note{color:var(--mut);font-size:12px;margin-top:8px}
   @media (max-width:640px){
     .wrap{padding:18px 14px calc(40px + env(safe-area-inset-bottom))}
     h1{font-size:18px}
@@ -58,6 +71,10 @@
     .ev .body{flex:1 1 calc(100% - 24px);overflow-wrap:anywhere}
     .ev .m{white-space:normal}
     .ev .pill{margin-left:19px}
+    .trend{gap:3px;height:96px}
+    .tb-v{font-size:9px}
+    .tb-lbl{font-size:9px}
+    .tb:nth-child(even) .tb-lbl{visibility:hidden}
   }
 </style>
 </head>
@@ -69,6 +86,13 @@
   <div class="stats">
     <div class="stat"><b id="s-badge">0</b><span>角标（未确认 Critical + 未读 Warn）</span></div>
     <div class="stat"><b id="s-critical">0</b><span>未确认 Critical</span></div>
+  </div>
+  <div id="summary" class="summary">统计加载中…</div>
+
+  <div class="panel">
+    <h2>故障时长趋势 <span class="pill">近 14 天</span></h2>
+    <div id="trend" class="trend"></div>
+    <div class="trend-note">按故障发生日统计自动恢复事件的总时长 · 悬停查看明细</div>
   </div>
 
   <div class="panel">
@@ -86,9 +110,11 @@
 
   <div class="panel">
     <h2>我的推送令牌</h2>
-    <div id="pt-state" style="color:var(--mut);font-size:12px;margin-bottom:10px">读取中…</div>
-    <div class="row">
-      <button class="ghost" onclick="genPushToken()">生成 / 重置令牌</button>
+    <div id="pt-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
+    <div id="pt-list"></div>
+    <div class="row" style="margin-top:10px">
+      <input id="pt-new-name" placeholder="令牌名称（如 work）" maxlength="40" style="min-width:140px">
+      <button class="ghost" onclick="genPushToken()">生成新令牌</button>
       <button class="ghost" id="pt-copy" style="display:none" onclick="copyPushToken()">复制令牌</button>
     </div>
     <div class="field" id="pt-box" style="display:none">
@@ -102,6 +128,10 @@
   <div class="panel">
     <h2>事件流 <span id="ev-count" class="pill">0</span></h2>
     <div id="events"><div class="empty">暂无活跃事件</div></div>
+    <div id="ended-wrap" style="display:none">
+      <h2 style="margin-top:18px">最近已结束</h2>
+      <div id="ended-events"></div>
+    </div>
   </div>
 </div>
 
@@ -116,24 +146,99 @@ fetch('/api/me').then(r => r.status === 401 ? null : r.json()).then(u => {
   if (u) $('who').textContent = u.name || u.username || u.email || u.sub || '';
 });
 let events = new Map();
+let endedEvents = new Map();
 
+function fmtIso(iso){
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const p = n => String(n).padStart(2,'0');
+  return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+function fmtDur(a, b){
+  const s = Math.max(0, Math.round((b - a) / 1000));
+  if (s < 60) return `${s}秒`;
+  const m = Math.floor(s / 60), sec = s % 60;
+  if (m < 60) return `${m}分${sec}秒`;
+  return `${Math.floor(m/60)}小时${m%60}分`;
+}
+function renderSummary(){
+  const all = [...events.values(), ...endedEvents.values()];
+  const ended = all.filter(e=>e.state!=='active');
+  const auto = ended.filter(e=>e.state==='resolved');
+  let totalSec = 0, timed = 0;
+  for (const e of auto) {
+    if (!e.created_at || !e.updated_at) continue;
+    const d = (new Date(e.updated_at) - new Date(e.created_at)) / 1000;
+    if (d >= 0 && d < 86400*14) { totalSec += d; timed++; }
+  }
+  const avg = timed ? fmtDur(0, Math.round(totalSec/timed)*1000) : '—';
+  const rate = ended.length ? Math.round(auto.length*100/ended.length)+'%' : '—';
+  $('summary').innerHTML = `累计告警 <b>${all.length}</b> · 平均故障时长（自动恢复） <b>${avg}</b> · 自动恢复率 <b>${rate}</b>`;
+}
+function renderTrend(){
+  const p = n => String(n).padStart(2,'0');
+  const today = new Date(); today.setHours(0,0,0,0);
+  const days = [];
+  for (let i = 13; i >= 0; i--) {
+    const d = new Date(today); d.setDate(d.getDate() - i);
+    days.push({key:`${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}`,
+               label:`${p(d.getMonth()+1)}-${p(d.getDate())}`, sec:0, count:0});
+  }
+  const byDay = new Map(days.map(d => [d.key, d]));
+  for (const e of [...events.values(), ...endedEvents.values()]) {
+    if (e.state !== 'resolved' || !e.created_at || !e.updated_at) continue;
+    const s = new Date(e.created_at), en = new Date(e.updated_at);
+    const dur = (en - s) / 1000;
+    if (dur < 0 || dur >= 86400*14) continue;
+    const d = byDay.get(`${s.getFullYear()}-${p(s.getMonth()+1)}-${p(s.getDate())}`);
+    if (d) { d.sec += dur; d.count++; }
+  }
+  const max = Math.max(...days.map(d => d.sec), 0);
+  $('trend').innerHTML = days.map(d => {
+    const h = d.count ? Math.max(4, max ? Math.round(d.sec / max * 78) : 4) : 2;
+    const val = d.count ? (d.sec < 60 ? `${Math.round(d.sec)}s` : `${(d.sec/60).toFixed(1)}m`) : '';
+    const tip = d.count ? `${d.label} · 故障 ${d.count} 次 · 总 ${fmtDur(0, Math.round(d.sec)*1000)} · 平均 ${fmtDur(0, Math.round(d.sec/d.count)*1000)}` : `${d.label} · 无自动恢复故障`;
+    const style = d.count ? `height:${h}px` : 'height:2px;background:var(--line)';
+    return `<div class="tb" title="${tip}"><div class="tb-v">${val}</div><div class="tb-bar" style="${style}"></div><div class="tb-lbl">${d.label}</div></div>`;
+  }).join('');
+}
 function render(){
+  renderSummary();
+  renderTrend();
   const list = [...events.values()].sort((a,b)=>b.created_at.localeCompare(a.created_at));
   $('ev-count').textContent = list.length;
-  if(!list.length){ $('events').innerHTML='<div class="empty">暂无活跃事件</div>'; return; }
-  $('events').innerHTML = list.map(e=>{
+  $('events').innerHTML = list.length ? list.map(e=>{
     const pill = `<span class="pill ${e.state}">${e.state}${e.escalate?' <span class="esc">↑'+e.escalate+'</span>':''}</span>`;
-    const act = e.state==='active'
-      ? `<button class="ghost" onclick="act('ack','${e.source}','${e.key}')">确认</button>
-         <button class="ghost" onclick="act('resolved','${e.source}','${e.key}')">恢复</button>` : '';
+    const act = `<button class="ghost" onclick="act('ack','${e.source}','${e.key}')">确认</button>
+         <button class="ghost" onclick="act('resolved','${e.source}','${e.key}')">恢复</button>`;
     return `<div class="ev">
       <span class="dot ${e.severity}"></span>
       <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${esc(e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#1a7f37">应答说明：${esc(e.ack_note)}</div>`:''}</div>
       ${pill}${act}</div>`;
+  }).join('') : '<div class="empty">暂无活跃事件</div>';
+
+  const hist = [...endedEvents.values()]
+    .sort((a,b)=>(b.updated_at||'').localeCompare(a.updated_at||'')).slice(0,10);
+  $('ended-wrap').style.display = hist.length ? '' : 'none';
+  $('ended-events').innerHTML = hist.map(e=>{
+    const end = e.state==='ack' ? (e.acked_at || e.updated_at) : e.updated_at;
+    const s = fmtIso(e.created_at), en = fmtIso(end);
+    const dur = (s && en) ? fmtDur(new Date(e.created_at), new Date(end)) : '';
+    const line = (s ? `故障 ${s}` : '') + (en ? `${s?' → ':''}${e.state==='ack'?'确认':'恢复'} ${en}` : '') +
+                 (dur ? ` · 持续 ${dur}` : '');
+    return `<div class="ev" style="opacity:.72">
+      <span class="dot ${e.severity}"></span>
+      <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${line}</div><div class="m">${esc(e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#1a7f37">应答说明：${esc(e.ack_note)}</div>`:''}</div>
+      <span class="pill ${e.state}">${e.state}</span></div>`;
   }).join('');
 }
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
-function upsert(e){ events.set(e.source+'/'+e.key, e); render(); }
+function upsert(e){
+  const k = e.source+'/'+e.key;
+  if(e.state==='active'){ events.set(k, e); endedEvents.delete(k); }
+  else { events.delete(k); endedEvents.set(k, e); }
+  render();
+}
 
 async function refreshStats(){ const s = await api('/api/stats'); $('s-badge').textContent=s.badge; $('s-critical').textContent=s.critical; }
 
@@ -147,23 +252,49 @@ async function send(sev){
 async function act(op,source,key){ await api('/api/'+op,{method:'POST',body:JSON.stringify({source,key})}); }
 
 let pushToken = '';
+function fmtTs(ts){ return new Date(ts*1000).toLocaleString(); }
 async function loadPush(){
   const r = await api('/api/push-token');
   if (!r || r.error || r.detail) { $('pt-state').textContent = '当前账号不支持推送令牌'; return; }
-  $('pt-state').textContent = r.exists
-    ? `已生成（${new Date(r.created_at*1000).toLocaleString()}；${r.last_used_at?('最近使用 '+new Date(r.last_used_at*1000).toLocaleString()):'尚未使用'}）。令牌只在生成时显示一次，忘记请重置。`
-    : '还没有推送令牌。生成后可在脚本/服务里用它推送属于你自己的事件。';
+  const items = r.items || [];
+  $('pt-state').textContent = items.length
+    ? `共 ${items.length} 个令牌，明文只在生成/重置时显示一次，忘记可重置指定令牌。`
+    : '还没有推送令牌。填写名称后生成，可在脚本/服务里用它推送属于你自己的事件。';
+  $('pt-list').innerHTML = items.map(t => `<div class="pt-item">
+    <div class="pt-main"><b>${esc(t.name)}</b>
+      <span>生成 ${fmtTs(t.created_at)} · ${t.last_used_at?('最近使用 '+fmtTs(t.last_used_at)):'尚未使用'}</span></div>
+    <div class="pt-acts">
+      <button class="ghost" onclick="resetPushToken(${t.id})">重置</button>
+      <button class="ghost" onclick="deletePushToken(${t.id})">删除</button>
+    </div></div>`).join('');
 }
-async function genPushToken(){
-  if (pushToken || $('pt-state').textContent.startsWith('已生成')) { if(!confirm('重置后旧令牌立即失效，继续？')) return; }
-  const r = await fetch('/api/push-token',{method:'POST'});
-  const d = await r.json();
-  if (!r.ok) { alert(d.detail || d.error || '生成失败'); return; }
+function showPushToken(d){
   pushToken = d.token;
   $('pt-box').style.display='flex'; $('pt-value').value = pushToken;
   const curl = `curl -X POST ${location.origin}/api/notify -H 'Authorization: Bearer ${pushToken}' -H 'Content-Type: application/json' -d '{"source":"myapp","key":"alert-1","severity":"critical","title":"服务器离线","body":"..."}'`;
   $('pt-curl-box').style.display='flex'; $('pt-curl').value = curl;
   $('pt-copy').style.display='inline-block';
+}
+async function genPushToken(){
+  const nameInput = $('pt-new-name');
+  const name = nameInput.value.trim();
+  const r = await fetch('/api/push-token',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});
+  const d = await r.json();
+  if (!r.ok) { alert(d.error || d.detail || '生成失败'); return; }
+  nameInput.value=''; showPushToken(d); loadPush();
+}
+async function resetPushToken(id){
+  if (!confirm('重置后该令牌旧值立即失效，继续？')) return;
+  const r = await fetch(`/api/push-token/${id}/reset`,{method:'POST'});
+  const d = await r.json();
+  if (!r.ok) { alert(d.error || d.detail || '重置失败'); return; }
+  showPushToken(d); loadPush();
+}
+async function deletePushToken(id){
+  if (!confirm('删除后该令牌立即失效，继续？')) return;
+  const r = await fetch(`/api/push-token/${id}`,{method:'DELETE'});
+  const d = await r.json().catch(()=>({}));
+  if (!r.ok) { alert(d.error || '删除失败'); return; }
   loadPush();
 }
 function copyPushToken(){
@@ -179,7 +310,7 @@ async function init(){
     $('dl').textContent = '下载 Android 客户端' + (v? ' v'+v : '');
     $('dl-wrap').style.display = 'inline';
   });
-  const list = await api('/api/events?state=active');
+  const list = await api('/api/events');
   list.forEach(upsert); await refreshStats(); render();
   const proto = location.protocol==='https:'?'wss':'ws';
   const ws = new WebSocket(`${proto}://${location.host}/ws`);
@@ -188,7 +319,7 @@ async function init(){
   ws.onmessage = m=>{
     const d = JSON.parse(m.data);
     if(d.type==='snapshot'){ events=new Map(); d.events.forEach(upsert); }
-    else upsert(d.event);
+    else if(d.event) upsert(d.event);
     refreshStats();
   };
 }

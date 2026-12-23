@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>notifies · App 1:1 预览</title>
+<style>
+  :root{--title:#1A1D24;--mut:#6B7280;--accent:#2F6BFF;--danger:#E5484D;--warn:#F5A524;
+        --bg:#F7F8FA;--line:#ECEFF3;--div:#E5E7EB}
+  *{box-sizing:border-box}
+  body{margin:0;background:#E9ECF1;color:var(--title);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+       display:flex;flex-direction:column;align-items:center;padding:24px 12px 40px}
+  .note{color:#5B6472;font-size:12px;margin-bottom:14px;text-align:center}
+  .phone{width:390px;max-width:100%;min-height:760px;background:#fff;border-radius:22px;overflow:hidden;
+         box-shadow:0 12px 40px rgba(20,30,50,.14);display:flex;flex-direction:column}
+  .hd{padding:13px 14px 0}
+  .hd h1{font-size:26px;margin:0;font-weight:700;letter-spacing:-.3px}
+  .hd p{font-size:14px;color:var(--mut);margin:2px 0 12px}
+  .scroll{flex:1 1 0;overflow-y:auto;display:flex;flex-direction:column}
+  .content{flex:1;background:var(--bg);padding:8px 14px 20px}
+  .search{background:#fff;border:1px solid var(--line);border-radius:10px;padding:9px 12px;color:var(--mut);font-size:14px;margin-bottom:12px}
+  .more{text-align:center;font-size:12px;color:var(--mut);padding:4px 0 12px}
+  .sech{display:flex;align-items:center;padding:10px 2px 6px;cursor:pointer}
+  .sech b{font-size:14px;color:var(--title);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sech span{flex:1;font-size:12px;color:var(--mut);margin-left:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sech i{font-style:normal;font-size:12px;color:var(--mut);margin-left:4px}
+  .chrow{display:flex;align-items:center;gap:8px;padding:8px 0}
+  .chrow>div:first-child{flex:1;min-width:0}
+  .chrow .pbtn{width:72px;flex:none;margin:0;padding:6px;font-size:12px}
+  .sec{font-size:12px;color:var(--mut);padding:24px 2px 8px}
+  .card{display:flex;align-items:center;background:#fff;border:1px solid var(--line);border-radius:10px;
+        padding:14px 12px;margin-bottom:8px;cursor:pointer}
+  .card.ended{opacity:.6}
+  .dot{width:7px;height:7px;border-radius:50%;flex:none;margin-right:10px}
+  .dot.critical{background:var(--danger)}.dot.warn{background:var(--warn)}.dot.info{background:#3E63DD}
+  .ttl{flex:1;min-width:0;font-size:14px;line-height:20px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .card.ended .ttl{font-weight:400}
+  .type{flex:none;width:56px;box-sizing:border-box;color:var(--mut);font-size:12px;line-height:20px;padding-left:8px;white-space:nowrap;text-align:left}
+  .side,.ack{flex:none;width:80px;box-sizing:border-box;font-size:12px;line-height:20px;padding-left:10px;white-space:nowrap;text-align:left}
+  .side{color:var(--mut)}
+  .ack{color:var(--accent);font-weight:600}
+  .empty{font-size:14px;color:var(--mut);padding:12px 0 0}
+  /* 统计页：对齐 renderStats() */
+  .stats{display:flex;gap:10px}
+  .stat{flex:1;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 10px;cursor:pointer;min-width:0}
+  .stat b{display:block;font-size:17px;line-height:1.35;white-space:nowrap}
+  .stat span{display:block;font-size:12px;color:var(--mut);margin-top:3px}
+  .trend-card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 12px 10px;margin-bottom:8px;cursor:pointer}
+  .trend-hd{display:flex;align-items:center;justify-content:space-between;font-size:12px;color:var(--mut)}
+  .trend-hd .chev{font-size:12px;color:#C4CAD4}
+  .trend{display:flex;align-items:flex-end;gap:2px;padding-top:12px}
+  .tb{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;cursor:pointer}
+  .tb-bar{width:14px;border-radius:3px;background:var(--warn);margin-top:3px}
+  .tb-bar.zero{background:var(--line)}
+  .tb-lbl{font-size:11px;color:var(--mut);padding-top:3px}
+  /* 服务/关于页：卡片分组，对齐 App card()/cardBtn()/cardInput() */
+  .page-card{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:8px}
+  .page-card .pt{font-size:14px;color:var(--title);line-height:1.5}
+  .pbtn{display:block;width:100%;margin-top:8px;background:#fff;border:1px solid var(--line);border-radius:10px;
+        color:var(--accent);font:14px/1.4 inherit;padding:10px 12px;text-align:center;cursor:pointer}
+  .pbtn.sec{color:var(--title)}
+  .pet{display:block;width:100%;border:1px solid var(--line);border-radius:10px;padding:10px 12px;color:var(--mut);
+       font-size:14px;line-height:1.5;background:#fff}
+  .pmut{font-size:12px;color:var(--mut);padding-top:8px;line-height:1.6}
+  .quiet-row{display:flex;align-items:center;gap:0;font-size:14px;color:var(--mut);margin-top:8px}
+  .quiet-row .pet{flex:1;width:auto;min-width:0;padding:10px 8px;text-align:center}
+  .quiet-row .qsep{padding:0 6px}
+  .qdel{flex:none;display:flex;align-items:center;justify-content:center;width:36px;height:36px;border:0;background:none;padding:0;cursor:pointer}
+  .qdel i{display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#F3F4F6;color:var(--mut);font:14px/1 inherit;font-style:normal}
+  .tp-row{display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 0 4px}
+  .tp-col{width:72px;height:132px;overflow-y:auto;scroll-snap-type:y mandatory;border:1px solid var(--line);border-radius:10px;background:#fff;scrollbar-width:none}
+  .tp-col::-webkit-scrollbar{display:none}
+  .tp-item{height:44px;line-height:44px;text-align:center;font-size:14px;color:var(--mut);scroll-snap-align:start;cursor:pointer}
+  .tp-item.on{color:var(--title);font-weight:600;background:#F7F8FA}
+  .bar{display:flex;background:#fff;border-top:1px solid var(--div);padding:8px 0}
+  .tab{flex:1;text-align:center;color:#9CA3AF;font-size:11px;cursor:pointer}
+  .tab.on{color:var(--accent);font-weight:600}
+  .tab svg{display:block;width:24px;height:24px;margin:0 auto 2px;fill:currentColor}
+  /* 详情弹窗：对齐 AlertDialog + detailBox() */
+  .mask{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:20px;z-index:10}
+  .mask.show{display:flex}
+  .dlg{width:312px;max-width:100%;background:#fff;border-radius:12px;box-shadow:0 16px 48px rgba(0,0,0,.22);overflow:hidden}
+  .dlg h2{font-size:19px;font-weight:500;margin:0;padding:18px 22px 2px;line-height:1.4}
+  .dlg .body{padding:4px 20px 12px;max-height:52vh;overflow:auto}
+  .d-head{font-size:12px;color:var(--mut);padding-top:8px}
+  .d-body{font-size:14px;line-height:1.6;color:var(--title);padding-top:8px;word-break:break-word}
+  .d-head + .d-body{padding-top:6px}
+  .d-meta{font-size:12px;color:var(--mut);padding-top:10px}
+  .d-raw{font-size:12px;color:var(--mut);padding-top:12px}
+  .d-raw summary{cursor:pointer;list-style:none;user-select:none}
+  .d-raw summary::-webkit-details-marker{display:none}
+  .d-raw summary::after{content:' ▾';font-size:12px}
+  .d-raw[open] summary::after{content:' ▴'}
+  .raw-txt{font-size:12px;color:var(--mut);line-height:1.75;padding-top:8px;white-space:pre-wrap;word-break:break-word}
+  .dlg a{color:var(--accent);text-decoration:underline}
+  .dlg .acts{display:flex;justify-content:flex-end;gap:4px;padding:4px 10px 10px;flex-wrap:wrap}
+  .dlg button{border:0;background:transparent;color:var(--accent);font:600 14px/1.4 inherit;padding:8px 10px;border-radius:6px;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="note">与 Android v0.4.2-beta-202612232255 同构 · 上滑续加载 / 下拉刷新（无分页）· 真实事件 6 条</div>
+<div class="phone">
+  <div class="hd">
+    <h1>notifies</h1>
+    <p id="sub">自托管告警通知 · Beta</p>
+  </div>
+  <div class="scroll">
+  <div class="content">
+    <div class="search" id="search">搜索标题 / 内容 / 来源 / 说明</div>
+    <div id="page-msg"></div>
+    <div id="page-stats" style="display:none"></div>
+    <div id="page-svc" style="display:none">
+      <div class="sec">账号</div>
+      <div class="page-card">
+        <div class="pt">Study3D ID：已登录（joevan）</div>
+        <button class="pbtn sec" onclick="return false">退出登录</button>
+      </div>
+      <div class="sec">服务器</div>
+      <div class="page-card">
+        <div class="pet">服务器地址，如 https://notifies.study3d.com</div>
+        <button class="pbtn" onclick="return false">保存并重启服务</button>
+        <button class="pbtn sec" onclick="return false">停止服务</button>
+      </div>
+      <div class="sec">消息通道</div>
+      <div class="page-card">
+        <div class="chrow"><div><div class="pt">工作台</div><div class="pmut" style="padding:0">work · 待确认 2</div></div><button class="pbtn sec" onclick="return false">已订阅</button></div>
+        <div class="chrow"><div><div class="pt">备份</div><div class="pmut" style="padding:0">backup · 通知已关</div></div><button class="pbtn sec" onclick="return false">未订阅</button></div>
+      </div>
+      <div class="sec">静默时段</div>
+      <div class="page-card">
+        <div class="pmut" style="padding-top:0">不响铃不震动，消息与角标照常保留</div>
+        <button class="pbtn" onclick="return false">静默时段：已开启</button>
+        <button class="pbtn" onclick="return false">紧急告警穿透：已开启</button>
+        <div class="quiet-row"><div class="pet" onclick="pickTime(this)">07:00</div><span class="qsep">→</span><div class="pet" onclick="pickTime(this)">08:30</div><button class="qdel" onclick="return false" title="删除时段"><i>×</i></button></div>
+        <div class="quiet-row"><div class="pet" onclick="pickTime(this)">23:00</div><span class="qsep">→</span><div class="pet" onclick="pickTime(this)">07:00</div><button class="qdel" onclick="return false" title="删除时段"><i>×</i></button></div>
+        <button class="pbtn sec" onclick="return false">＋ 添加时段</button>
+        <button class="pbtn sec" onclick="return false">保存静默时段</button>
+      </div>
+      <button class="pbtn sec" style="margin-top:12px" onclick="return false">复制诊断信息</button>
+    </div>
+    <div id="page-about" style="display:none">
+      <div class="sec">版本</div>
+      <div class="page-card">
+        <div class="pmut" style="padding-top:0">版本：0.4.2-beta-202612232255</div>
+        <button class="pbtn sec" onclick="return false">检查更新</button>
+        <button class="pbtn" onclick="return false">后台下载并安装最新版</button>
+      </div>
+      <div class="pmut" style="padding:16px 2px 0;white-space:pre-wrap">首次使用请允许通知权限，并在系统设置中允许自启动与后台运行，避免收不到推送。
+小部件可拖拽调整宽高，最多显示 3 条待确认标题。
+桌面长按 → 小部件 → notifies 可添加小部件。</div>
+    </div>
+  </div>
+  </div>
+  <div class="bar">
+    <div class="tab on" onclick="switchTab(0)"><svg viewBox="0 0 24 24"><path d="M12,22c1.1,0 2,-0.9 2,-2h-4c0,1.1 0.9,2 2,2zM18,16v-5c0,-3.07 -1.63,-5.64 -4.5,-6.32V4c0,-0.83 -0.67,-1.5 -1.5,-1.5s-1.5,0.67 -1.5,1.5v0.68C7.64,5.36 6,7.92 6,11v5l-2,2v1h16v-1l-2,-2z"/></svg>消息</div>
+    <div class="tab" onclick="switchTab(1)"><svg viewBox="0 0 24 24"><path d="M4,20h2v-9H4v9zM9,20h2V4H9v16zM14,20h2v-5h-2v5zM19,20h2V9h-2v11z"/></svg>统计</div>
+    <div class="tab" onclick="switchTab(2)"><svg viewBox="0 0 24 24"><path d="M20,13H4c-0.55,0 -1,0.45 -1,1v6c0,0.55 0.45,1 1,1h16c0.55,0 1,-0.45 1,-1v-6c0,-0.55 -0.45,-1 -1,-1zM7,19c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2zM20,3H4c-0.55,0 -1,0.45 -1,1v6c0,0.55 0.45,1 1,1h16c0.55,0 1,-0.45 1,-1V4c0,-0.55 -0.45,-1 -1,-1zM7,9c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2 2,0.9 2,2 -0.9,2 -2,2z"/></svg>服务</div>
+    <div class="tab" onclick="switchTab(3)"><svg viewBox="0 0 24 24"><path d="M11,7h2v2h-2V7zM11,11h2v6h-2v-6zM12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8z"/></svg>关于</div>
+  </div>
+</div>
+
+<div class="mask" id="mask">
+  <div class="dlg">
+    <h2 id="dlg-title"></h2>
+    <div class="body" id="dlg-body"></div>
+    <div class="acts" id="dlg-acts"></div>
+  </div>
+</div>
+
+<script>
+const ISO = offsetMin => new Date(Date.now() - offsetMin*60000).toISOString();
+const samples = {
+  pending: [],
+  ended: [
+    {
+        "source": "work",
+        "key": "project_offline:32",
+        "severity": "critical",
+        "state": "resolved",
+        "title": "项目离线［服务真实故障（双探测点一致）］：AIGC 工具箱",
+        "body": "https://www.1buy99.com\n连续 2 次检测失败（最近 2026-12-23 15:15:56）\n判定：两个独立网络位置的探测都失败，服务大概率确实不可用。\n中心 HTTP 连续 2 次失败（ReadTimeout: ）\n腾讯云第二点：失败（1分钟前）\nReadTimeout: ",
+        "data": {
+            "priority": 4,
+            "kind": "project_offline",
+            "tags": "rotating_light"
+        },
+        "escalate": 1,
+        "created_at": "2026-12-23T07:16:33.140845+00:00",
+        "updated_at": "2026-12-23T07:20:41.895468+00:00",
+        "acked_at": null,
+        "ack_note": "",
+        "click_url": "https://www.1buy99.com"
+    },
+    {
+        "source": "work",
+        "key": "project_offline:27",
+        "severity": "critical",
+        "state": "resolved",
+        "title": "项目离线［服务真实故障（双探测点一致）］：G4F 聚合站",
+        "body": "https://ai.study3d.com\n连续 2 次检测失败（最近 2026-12-23 03:30:38）\n判定：两个独立网络位置的探测都失败，服务大概率确实不可用。\n中心 HTTP 连续 2 次失败（ConnectTimeout: ）\n腾讯云第二点：失败（0分钟前）\nConnectTimeout: ",
+        "data": {
+            "priority": 4,
+            "kind": "project_offline",
+            "tags": "rotating_light"
+        },
+        "escalate": 2,
+        "created_at": "2026-12-23T03:30:41.705206+00:00",
+        "updated_at": "2026-12-23T03:35:53.544392+00:00",
+        "acked_at": null,
+        "ack_note": "",
+        "click_url": "https://ai.study3d.com"
+    },
+    {
+        "source": "work",
+        "key": "project_offline:30",
+        "severity": "critical",
+        "state": "ack",
+        "title": "项目离线［服务真实故障（双探测点一致）］：Uptime Kuma",
+        "body": "https://status.study3d.com\n连续 2 次检测失败（最近 2026-12-22 17:30:57）\n判定：两个独立网络位置的探测都失败，服务大概率确实不可用。\n中心 HTTP 连续 2 次失败（ConnectTimeout: ）\n腾讯云第二点：失败（0分钟前）\nConnectTimeout: ",
+        "data": {
+            "priority": 4,
+            "kind": "project_offline",
+            "tags": "rotating_light"
+        },
+        "escalate": 1,
+        "created_at": "2026-12-22T17:30:59.586317+00:00",
+        "updated_at": "2026-12-22T17:33:50.323027+00:00",
+        "acked_at": "2026-12-22T17:33:50.323027+00:00",
+        "ack_note": "已修复",
+        "click_url": "https://status.study3d.com"
+    },
+    {
+        "source": "work",
+        "key": "project_offline:36",
+        "severity": "critical",
+        "state": "resolved",
+        "title": "项目离线［服务真实故障（双探测点一致）］：四格漫画工作台",
+        "body": "https://comic.zhaoyouhan.com\n连续 2 次检测失败（最近 2026-12-22 13:45:38）\n判定：两个独立网络位置的探测都失败，服务大概率确实不可用。\n中心 HTTP 连续 2 次失败（ConnectTimeout: ）\n腾讯云第二点：失败（0分钟前）\nConnectTimeout: ",
+        "data": {
+            "priority": 4,
+            "kind": "project_offline",
+            "tags": "rotating_light"
+        },
+        "escalate": 2,
+        "created_at": "2026-12-22T13:45:40.712420+00:00",
+        "updated_at": "2026-12-22T13:50:54.347379+00:00",
+        "acked_at": null,
+        "ack_note": "",
+        "click_url": "https://comic.zhaoyouhan.com"
+    },
+    {
+        "source": "work",
+        "key": "project_offline:33",
+        "severity": "critical",
+        "state": "resolved",
+        "title": "项目离线［服务真实故障（双探测点一致）］：Joevan 博客",
+        "body": "https://www.joevan.top\n连续 2 次检测失败（最近 2026-12-22 12:35:38）\n判定：两个独立网络位置的探测都失败，服务大概率确实不可用。\n中心 HTTP 连续 2 次失败（ReadTimeout: ）\n腾讯云第二点：失败（1分钟前）\nReadTimeout: ",
+        "data": {
+            "priority": 4,
+            "kind": "project_offline",
+            "tags": "rotating_light"
+        },
+        "escalate": 1,
+        "created_at": "2026-12-22T12:36:06.503740+00:00",
+        "updated_at": "2026-12-22T12:40:38.933831+00:00",
+        "acked_at": null,
+        "ack_note": "",
+        "click_url": "https://www.joevan.top"
+    },
+    {
+        "source": "work",
+        "key": "project_offline:31",
+        "severity": "critical",
+        "state": "resolved",
+        "title": "项目离线［服务真实故障（双探测点一致）］：V免签",
+        "body": "https://v.1buy99.com\n连续 2 次检测失败（最近 2026-12-22 12:20:50）\n判定：两个独立网络位置的探测都失败，服务大概率确实不可用。\n中心 HTTP 连续 2 次失败（ConnectTimeout: ）\n腾讯云第二点：失败（0分钟前）\nConnectTimeout: ",
+        "data": {
+            "priority": 4,
+            "kind": "project_offline",
+            "tags": "rotating_light"
+        },
+        "escalate": 1,
+        "created_at": "2026-12-22T12:20:54.392974+00:00",
+        "updated_at": "2026-12-22T12:25:50.520951+00:00",
+        "acked_at": null,
+        "ack_note": "",
+        "click_url": "https://v.1buy99.com"
+    }
+]
+};
+const PAGE_SIZE = 6; // 与 App 一致，每页 6 条
+const esc = s => String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function fmtTime(iso){
+  if(!iso || iso.length<19) return '';
+  const d=new Date(iso), p=n=>String(n).padStart(2,'0');
+  return `${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+function fmtDur(a,b){const s=Math.max(0,Math.round((b-a)/1000));
+  return s<60?`${s}秒`:s<3600?`${Math.floor(s/60)}分${s%60}秒`:`${Math.floor(s/3600)}小时${Math.floor(s%3600/60)}分`;}
+const allEvents=[...samples.pending.map(e=>[e,false]),...samples.ended.map(e=>[e,true])];
+/* 消息 v1 字段（预览用）：前 4 条归已订阅通道 work，其余归未订阅通道 backup（进草稿段） */
+samples.ended.forEach((e,i)=>{
+  if(i<4){ e.channel='work'; e.channel_label='工作台'; e.kind='service.project_offline'; e.mode='state'; }
+  else { e.channel='backup'; e.channel_label='备份'; e.kind='backup.completed'; e.mode='event'; }
+});
+if(samples.ended[0]){
+  samples.ended[0].summary='连续 3 次探测失败，双探测点一致，判定服务真实故障';
+  samples.ended[0].fields=[{label:'探测点',value:'双点一致'},{label:'影响',value:'AIGC 工具箱不可访问'}];
+  samples.ended[0].actions=[{type:'open_url',label:'查看面板',url:'https://work.study3d.com'}];
+}
+const subs={work:{subscribed:true,prefs:{notify:true,bypassQuiet:false}},backup:{subscribed:false,prefs:{notify:false,bypassQuiet:false}}};
+const collapsed={draft:true};
+function isSub(ch){ return subs[ch]?!!subs[ch].subscribed:(ch==='default'); }
+function chLabel(e){ return e.channel_label||e.channel||'default'; }
+function toggleSec(k){ collapsed[k]=!collapsed[k]; render(); }
+/* 与 App splitEventTitle() 同规则：拆出名称 + 去括号修饰的类型（类型超 6 字不显示） */
+function splitTitle(title){
+  const t=String(title||'').trim();
+  const i=Math.max(t.lastIndexOf('：'),t.lastIndexOf(':'));
+  if(i<=0||i>=t.length-1) return [t,''];
+  const head=t.slice(0,i);
+  if(/http/i.test(head)) return [t,''];
+  const name=t.slice(i+1).trim();
+  if(!name) return [t,''];
+  let type=t.slice(0,i);
+  const bracket=/\[[^\]]*\]|［[^］]*］|\([^)]*\)|（[^）]*）/g;
+  for(let n=0;n<3;n++){ const next=type.replace(bracket,'').trim(); if(next===type) break; type=next; }
+  return [name, type.length<=6?type:''];
+}
+function cardHtml(pair, ended, i, showChannel){
+  const e=pair[0], when=fmtTime(e.created_at).slice(0,11);
+  const [name,type]=splitTitle(e.title||'（无标题）');
+  const tag=showChannel?chLabel(e):type;
+  return `<div class="card ${ended?'ended':''}" onclick="openDetail(${i})">
+    <span class="dot ${e.severity}"></span>
+    <div class="ttl">${esc(name)}</div>
+    <span class="type" style="${showChannel?'width:84px;overflow:hidden;text-overflow:ellipsis':''}">${esc(tag||'')}</span>
+    ${ended?`<span class="side">${esc(when)}</span>`
+          :`<span class="ack" onclick="event.stopPropagation();showAck(${i})">确认</span>`}
+  </div>`;
+}
+const pages={m:0};
+function render(){
+  const total=allEvents.length;
+  if(!total){ document.getElementById('page-msg').innerHTML=`<div class="empty">暂无消息，有新消息会显示在这里</div>`; return; }
+  const groups=new Map();
+  allEvents.forEach((x,i)=>{ const ch=x[0].channel||'default'; if(!groups.has(ch)) groups.set(ch,[]); groups.get(ch).push([x[0],x[1],i]); });
+  const subCh=[...groups.keys()].filter(isSub), draftCh=[...groups.keys()].filter(ch=>!isSub(ch));
+  let html='', budget=PAGE_SIZE, shown=0;
+  function sec(key,title,items,draft){
+    const pendingN=items.filter(x=>!x[1]).length;
+    const c=!!collapsed[key];
+    const info=draft?`${items.length} 条`:[pendingN?`待确认 ${pendingN}`:'',items.length>pendingN?`已结束 ${items.length-pendingN}`:''].filter(Boolean).join(' · ');
+    html+=`<div class="sech" onclick="toggleSec('${key}')"><b>${esc(title)}</b><span>${esc(info)}</span><i>${c?'▸':'▾'}</i></div>`;
+    if(c) return;
+    for(const x of items){ if(budget<=0) break; budget--; shown++; html+=cardHtml([x[0],x[1]],x[1],x[2],draft); }
+  }
+  subCh.forEach(ch=>sec('ch:'+ch, groups.get(ch)[0][0].channel_label||ch, groups.get(ch), false));
+  if(draftCh.length) sec('draft','草稿（未订阅通道）', draftCh.flatMap(ch=>groups.get(ch)), true);
+  html += total>shown
+    ? (budget<=0?`<div class="more">上滑加载更早的消息</div>`:'')
+    : total>=PAGE_SIZE?`<div class="more">已显示全部 ${total} 条</div>`:'';
+  document.getElementById('page-msg').innerHTML=html;
+}
+/* 统计页：与 renderStats() 同口径（合并去重、仅 state=resolved 计故障时长） */
+function renderStats(){
+  const merged=new Map();
+  [...samples.pending,...samples.ended].forEach(e=>merged.set(e.source+'/'+e.key,e));
+  const all=[...merged.values()];
+  const ended=all.filter(e=>e.state!=='active');
+  const auto=ended.filter(e=>e.state==='resolved');
+  const p=n=>String(n).padStart(2,'0');
+  const today=new Date(); today.setHours(0,0,0,0);
+  const days=[];
+  for(let i=13;i>=0;i--){ const d=new Date(today); d.setDate(d.getDate()-i);
+    days.push({label:`${p(d.getMonth()+1)}-${p(d.getDate())}`,day:p(d.getDate()),count:0,sec:0}); }
+  const byDay=new Map(days.map(d=>[d.label,d]));
+  let totalSec=0;
+  auto.forEach(e=>{
+    const a=Date.parse(e.created_at), b=Date.parse(e.updated_at);
+    const dur=Math.round((b-a)/1000);
+    if(!(dur>=0 && dur<86400*14)) return;
+    const d=new Date(a), k=`${p(d.getMonth()+1)}-${p(d.getDate())}`;
+    const row=byDay.get(k); if(!row) return;
+    row.count++; row.sec+=dur; totalSec+=dur;
+  });
+  const avg=auto.length?fmtDur(0,Math.round(totalSec/auto.length)*1000):'—';
+  const rate=ended.length?Math.round(auto.length*100/ended.length):0;
+  const active=days.filter(d=>d.count>0), peak=active.reduce((a,b)=>!a||b.sec>a.sec?b:a,null);
+  const byDayText=active.map(d=>`${d.label} · ${d.count} 次 · ${fmtDur(0,d.sec*1000)}`).join('\n');
+  const ackCount=ended.length-auto.length, max=Math.max(...days.map(d=>d.sec),0);
+  window._stats={all,ended,auto,active,peak,byDayText,totalSec,avg,rate,ackCount,days,max};
+  document.getElementById('page-stats').innerHTML=
+    `<div class="sec">概览</div><div class="stats">
+      <div class="stat" onclick="statDetail('total')"><b>${all.length}</b><span>累计告警</span></div>
+      <div class="stat" onclick="statDetail('avg')"><b>${avg}</b><span>平均故障时长</span></div>
+      <div class="stat" onclick="statDetail('rate')"><b>${rate}%</b><span>自动恢复率</span></div>
+    </div>
+    <div class="sec">故障时长趋势</div>
+    <div class="trend-card" onclick="statDetail('trend')">
+      <div class="trend-hd"><span>近 14 天${peak?` · 峰值 ${fmtDur(0,peak.sec*1000)}`:''}</span><span class="chev">›</span></div>
+      <div class="trend" id="trend"></div>
+    </div>`;
+  document.getElementById('trend').innerHTML=days.map((d,i)=>{
+    const h=d.count?Math.max(4,max>0?Math.round(d.sec*66/max):4):2;
+    return `<div class="tb" onclick="event.stopPropagation();dayDetail(${i})" title="${d.count?fmtDur(0,d.sec*1000):'无自动恢复故障'}">
+      <div class="tb-bar${d.count?'':' zero'}" style="height:${h}px"></div>
+      <div class="tb-lbl">${d.day}</div></div>`;
+  }).join('');
+}
+function statDetail(kind){
+  const s=window._stats;
+  if(kind==='total') return showDialog('累计告警', `${s.all.length} 条（近 14 天）`,
+    `自动恢复 ${s.auto.length} · 人工确认 ${s.ackCount}`,
+    `级别：紧急 ${s.all.filter(e=>e.severity==='critical').length} · 警告 ${s.all.filter(e=>e.severity==='warn').length} · 信息 ${s.all.filter(e=>e.severity==='info').length}\n来源：${[...new Set(s.all.map(e=>e.source))].join(' · ')}`);
+  if(kind==='avg') return showDialog('平均故障时长', `${s.avg}（自动恢复 ${s.auto.length} 次）`,
+    s.peak?`峰值日 ${s.peak.label} ${fmtDur(0,s.peak.sec*1000)} · 有故障 ${s.active.length} 天`:'暂无自动恢复记录',
+    `口径：created_at → updated_at，仅自动恢复\n人工确认不计入，避免等待时间拉高均值\n\n${s.byDayText}`);
+  if(kind==='rate') return showDialog('自动恢复率', `${s.rate}% · 自动恢复 ${s.auto.length} / 共 ${s.ended.length}`,
+    `人工确认 ${s.ackCount} 次`,
+    `自动恢复：系统或推送方解除告警\n人工确认：用户在 App 填写说明后确认\n按已结束事件统计`);
+  showDialog('故障时长趋势', `近 14 天累计 ${fmtDur(0,s.totalSec*1000)}`,
+    s.peak?`有故障 ${s.active.length} 天 · 峰值 ${s.peak.label}（${fmtDur(0,s.peak.sec*1000)}）`:'暂无自动恢复记录',
+    s.byDayText?`点击单根柱子查看当天明细\n\n${s.byDayText}`:'');
+}
+function dayDetail(i){
+  const d=window._stats.days[i];
+  showDialog(`${d.label} · 故障时长`, d.count?`总 ${fmtDur(0,d.sec*1000)} · ${d.count} 次`:'无自动恢复故障',
+    d.count?`平均 ${fmtDur(0,Math.round(d.sec/d.count)*1000)} · 按故障发生日统计`:'');
+}
+function showDialog(title,body,meta,raw){
+  document.getElementById('dlg-title').textContent=title;
+  document.getElementById('dlg-body').innerHTML=
+    `<div class="d-body">${esc(body)}</div>`+(meta?`<div class="d-meta">${esc(meta)}</div>`:'')+
+    (raw?`<details class="d-raw"><summary>明细</summary><div class="raw-txt">${esc(raw)}</div></details>`:'');
+  document.getElementById('dlg-acts').innerHTML=`<button onclick="closeDlg()">关闭</button>`;
+  document.getElementById('mask').classList.add('show');
+}
+/* 与 App summaryLine() 同规则：判定句优先，否则要点列表（≤3 条），再否则首条非网址文本 */
+function summaryLine(body){
+  const lines=String(body||'').split('\n').map(s=>s.trim()).filter(Boolean);
+  const verdict=lines.find(s=>s.startsWith('判定：')||s.startsWith('判定:'));
+  if(verdict) return verdict;
+  const bullets=lines.filter(s=>/^[·•-]\s/.test(s));
+  if(bullets.length) return bullets.slice(0,3).join('\n');
+  return lines.find(s=>!/^https?:\/\//.test(s))||'';
+}
+function openDetail(i){
+  const [e,ended]=allEvents[i];
+  const fullTitle=e.title||'（无标题）';
+  const [name,type]=splitTitle(fullTitle);
+  const sevLabel={critical:'紧急',warn:'警告',info:'信息'}[e.severity]||'信息';
+  const isAck=e.state==='ack', stText=ended?(isAck?'已确认':'已恢复'):'待确认';
+  const start=fmtTime(e.created_at), endRaw=e.acked_at||e.updated_at, end=fmtTime(endRaw);
+  const dur=fmtDur(Date.parse(e.created_at),Date.parse(endRaw));
+  const head=[type,stText].filter(Boolean).join(' · ');
+  const summary=e.summary||summaryLine(e.body);
+  const fieldText=(e.fields||[]).map(f=>[f.label,f.value].filter(Boolean).join('：')).join('\n');
+  const firstScreen=[summary,fieldText].filter(Boolean).join('\n');
+  const extraActs=(e.actions||[]).filter(a=>a.action!=='ack'&&a.type!=='ack'&&/^https?:\/\//.test(a.url||''));
+  const endShort=(start.length>=5&&end.length>=11&&end.slice(0,5)===start.slice(0,5))?end.slice(6,11):end.slice(0,11);
+  const timeLine=!start?'' : ended
+    ? [`${start.slice(0,11)} → ${endShort}`, dur&&dur!=='0秒'?`持续 ${dur}`:''].filter(Boolean).join(' · ')
+    : `${start.slice(0,11)} 起`;
+  const meta=[chLabel(e), timeLine].filter(Boolean).join(' · ');
+  const raw=[
+    `标题：${fullTitle}`,
+    `通道：${chLabel(e)}（${e.channel||'default'}）`,
+    e.kind?`类型 kind：${e.kind}`:'',
+    `级别：${sevLabel}（${e.severity}）`,
+    `key：${e.key}`,
+    `来源：${e.source}`,
+    `状态：${stText}`,
+    start?`故障时间：${start}`:'',
+    ended&&end?`${isAck?'确认时间':'恢复时间'}：${end}`:'',
+    ended&&dur&&dur!=='0秒'?`持续时长：${dur}`:'',
+    e.escalate>0?`升级次数：${e.escalate}`:'',
+    e.ack_note?`应答说明：${e.ack_note}`:'',
+    e.data&&Object.keys(e.data).length?`附加数据：${JSON.stringify(e.data,null,2)}`:'',
+    e.click_url?`项目网址：${e.click_url}`:'',
+    e.body?`完整正文：\n${e.body}`:''
+  ].filter(Boolean).map(l=>l.startsWith('项目网址：')
+    ? `项目网址：<a href="${esc(e.click_url)}" target="_blank" rel="noopener">${esc(e.click_url)}</a>` : esc(l)
+  ).join('\n');
+  document.getElementById('dlg-title').textContent=name||'（无标题）';
+  document.getElementById('dlg-body').innerHTML=
+    (head?`<div class="d-head">${esc(head)}</div>`:'')+
+    (firstScreen?`<div class="d-body">${esc(firstScreen)}</div>`:'')+
+    (meta?`<div class="d-meta">${esc(meta)}</div>`:'')+
+    (raw?`<details class="d-raw"><summary>原始信息</summary><div class="raw-txt">${raw}</div></details>`:'');
+  document.getElementById('dlg-acts').innerHTML=
+    (!ended?`<button onclick="closeDlg();showAck(${i})">确认并填写说明</button>`:'')+
+    `<button onclick="closeDlg()">关闭</button>`+
+    (e.click_url?`<button onclick="window.open('${esc(e.click_url)}','_blank')">打开项目网址 ↗</button>`:'')+
+    extraActs.map(a=>`<button onclick="window.open('${esc(a.url)}','_blank')">${esc(a.label||'打开')} ↗</button>`).join('');
+  document.getElementById('mask').classList.add('show');
+}
+function showAck(i){
+  const e=allEvents[i][0];
+  const [name,type]=splitTitle(e.title||'（无标题）');
+  document.getElementById('dlg-title').textContent=name||'（无标题）';
+  document.getElementById('dlg-body').innerHTML=
+    `<div class="d-head">${esc([type,'待确认'].filter(Boolean).join(' · '))}</div>`+
+    `<div class="d-body">确认后停止报警，并记录处理说明。</div>`+
+    `<div class="pet" style="margin-top:12px;color:#9CA3AF">如：已重启服务、已联系值班</div>`;
+  document.getElementById('dlg-acts').innerHTML=
+    `<button onclick="closeDlg()">取消</button>`+
+    `<button onclick="closeDlg()">确认应答</button>`;
+  document.getElementById('mask').classList.add('show');
+}
+let tpTarget=null, tpH=0, tpM=0;
+function pickTime(el){
+  tpTarget=el;
+  const m=(el.textContent||'').trim().match(/^(\d{1,2}):(\d{2})$/);
+  tpH=m?+m[1]:0; tpM=m?+m[2]:0;
+  const col=(kind,n,sel)=>`<div class="tp-col" id="tp-${kind}" onscroll="tpScroll('${kind}')">`+
+    Array.from({length:n},(_,i)=>`<div class="tp-item${i===sel?' on':''}" onclick="tpPick('${kind}',${i})">${String(i).padStart(2,'0')}</div>`).join('')+`</div>`;
+  document.getElementById('dlg-title').textContent='选择时间';
+  document.getElementById('dlg-body').innerHTML=`<div class="tp-row">${col('h',24,tpH)}<span class="qsep">:</span>${col('m',60,tpM)}</div>`;
+  document.getElementById('dlg-acts').innerHTML=`<button onclick="closeDlg()">取消</button><button onclick="tpOk()">确定</button>`;
+  document.getElementById('mask').classList.add('show');
+  requestAnimationFrame(()=>{
+    const h=document.getElementById('tp-h'), mm=document.getElementById('tp-m');
+    if(h)h.scrollTop=tpH*44; if(mm)mm.scrollTop=tpM*44;
+  });
+}
+function tpPick(k,i){
+  if(k==='h')tpH=i; else tpM=i;
+  document.querySelectorAll(`#tp-${k} .tp-item`).forEach((n,j)=>n.classList.toggle('on',j===i));
+}
+function tpScroll(k){
+  const c=document.getElementById(`tp-${k}`); if(!c)return;
+  const i=Math.max(0,Math.min(c.children.length-1,Math.round(c.scrollTop/44)));
+  if(i===(k==='h'?tpH:tpM))return;
+  if(k==='h')tpH=i; else tpM=i;
+  [...c.children].forEach((n,j)=>n.classList.toggle('on',j===i));
+}
+function tpOk(){
+  if(tpTarget) tpTarget.textContent=String(tpH).padStart(2,'0')+':'+String(tpM).padStart(2,'0');
+  closeDlg();
+}
+function closeDlg(){ document.getElementById('mask').classList.remove('show'); }
+document.getElementById('mask').addEventListener('click',ev=>{if(ev.target.id==='mask')closeDlg()});
+function switchTab(i){
+  ['page-msg','page-stats','page-svc','page-about'].forEach((id,idx)=>
+    document.getElementById(id).style.display = idx===i ? '' : 'none');
+  document.getElementById('search').style.display = i===0 ? '' : 'none';
+  document.getElementById('sub').textContent = ['自托管告警通知 · Beta','故障时长与恢复概览','服务与静默时段','版本与检查更新'][i];
+  document.querySelectorAll('.tab').forEach((t,idx)=>t.classList.toggle('on',idx===i));
+}
+render(); renderStats();
+</script>
+</body>
+</html>

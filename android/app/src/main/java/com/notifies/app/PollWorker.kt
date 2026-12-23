@@ -79,24 +79,31 @@ class PollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         var critical = 0
         for (e in active.values) {
             storeArr.put(e)
-            if (e.optString("severity") == "critical") critical++
+            if (e.optString("severity") == "critical" && Store.isAlerting(ctx, e)) critical++
         }
         Store.setEvents(ctx, storeArr.toString())
         Store.setBadge(ctx, critical)
         Store.setLastSeq(ctx, d.optLong("seq", 0))
         Badge.setHyperOs(ctx, critical)
 
-        // 补发缺失的通知（通知栏已有的不重复弹）
+        // 补发缺失的通知（通知栏已有的不重复弹）；静默时段内不响铃，critical 按配置可穿透
         val shown = nm.activeNotifications.map { it.id }.toSet()
+        val quiet = Store.inQuietHours(ctx)
         for (e in active.values) {
+            if (!Store.isAlerting(ctx, e)) continue // 草稿通道/关闭通知：静默接收
             val id = Notif.notifId(ctx, e.getString("key"))
             if (id !in shown) {
-                try { Notif.show(ctx, e, silent = false, badge = critical) }
+                val ch = e.optString("channel").ifBlank { "default" }
+                val bypass = Store.channelPref(ctx, ch, "bypassQuiet", false) ||
+                    (Store.quietBypass(ctx) && e.optString("severity") == "critical")
+                val silent = quiet && !bypass
+                try { Notif.show(ctx, e, silent = silent, badge = critical) }
                 catch (ex: Exception) { Log.e(TAG, "poll notify failed", ex) }
             }
         }
-        // 清理不属于当前 active 的残留通知
-        val keep = active.keys.map { Notif.notifId(ctx, it) }.toSet()
+        // 清理不属于当前 active（或不可提醒通道）的残留通知
+        val keep = active.values.filter { Store.isAlerting(ctx, it) }
+            .map { Notif.notifId(ctx, it.getString("key")) }.toSet()
         for (n in nm.activeNotifications) {
             if (n.id == 1) continue
             if (n.id !in keep) nm.cancel(n.id)
@@ -121,7 +128,7 @@ class PollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
             }
             list.add(0, e)
         }
-        while (list.size > 20) list.removeAt(list.size - 1)
+        while (list.size > 100) list.removeAt(list.size - 1)
         val out = JSONArray()
         list.forEach { out.put(it) }
         Store.setHistory(ctx, out.toString())

@@ -44,7 +44,7 @@ object Notif {
             else -> NotifyService.CH_INFO
         }
         val title = e.optString("title")
-        val body = e.optString("body")
+        val body = e.optString("summary").ifBlank { e.optString("body") }
         val esc = e.optInt("escalate", 0)
         val displayTitle = if (sev == "critical" && esc > 0) "$title  ⚠升级×$esc" else title
         val key = e.getString("key")
@@ -106,10 +106,13 @@ object Notif {
 
         // 自定义动作按钮（最多 2 个，加上固定的「确认」共 3 个，Android 通知栏上限）
         val acts = e.optJSONArray("actions") ?: JSONArray()
-        for (i in 0 until minOf(acts.length(), 2)) {
+        var added = 0
+        for (i in 0 until acts.length()) {
+            if (added >= 2) break
             val a = acts.optJSONObject(i) ?: continue
             val label = a.optString("label")
             val url = a.optString("url")
+            if (a.optString("action") == "ack") continue // 底部已有固定「确认」按钮
             if (label.isBlank() || !(url.startsWith("http://") || url.startsWith("https://"))) continue
             val actPi = if (a.optString("action") == "http") {
                 val req = Intent(ctx, NotifyService::class.java).apply {
@@ -132,6 +135,7 @@ object Notif {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             }
             builder.addAction(android.R.drawable.ic_menu_share, label, actPi)
+            added++
         }
         builder.addAction(android.R.drawable.ic_menu_save, "确认", pi)
 

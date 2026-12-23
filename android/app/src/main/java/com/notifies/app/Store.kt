@@ -15,6 +15,15 @@ object Store {
     private const val K_USER = "user_name"
     private const val K_HISTORY = "history"
     private const val K_SEQ = "last_seq"
+    private const val K_HIST_SYNCED = "hist_synced"
+    private const val K_QUIET = "quiet_enabled"
+    private const val K_QUIET_START = "quiet_start"
+    private const val K_QUIET_END = "quiet_end"
+    private const val K_QUIET_SEGMENTS = "quiet_segments"
+    private const val K_QUIET_BYPASS = "quiet_bypass"
+    private const val K_SUBS = "subscriptions"
+    private const val K_CHANNELS = "channels_cache"
+    private const val K_COLLAPSED = "collapsed_sections"
 
     /** Beta：默认连主站，首次安装无需手填服务器地址。 */
     private const val DEFAULT_SERVER = "https://notifies.study3d.com"
@@ -35,7 +44,7 @@ object Store {
             .putString(K_EVENTS, json).apply()
     }
 
-    /** 最近已结束（ack/resolved）事件 JSON 数组（最多 20 条），供“最近已结束”与断线回看。 */
+    /** 最近已结束（ack/resolved）事件 JSON 数组（最多 100 条），供归档分页/搜索与断线回看。 */
     fun history(ctx: Context): String =
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_HISTORY, "[]") ?: "[]"
 
@@ -53,6 +62,95 @@ object Store {
             ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
                 .putLong(K_SEQ, seq).apply()
         }
+    }
+
+    /** 服务端历史是否已同步过一次（新装/换机/升级后补齐全量归档，之后不再重复拉）。 */
+    fun historySynced(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(K_HIST_SYNCED, false)
+
+    fun setHistorySynced(ctx: Context, v: Boolean = true) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean(K_HIST_SYNCED, v).apply()
+    }
+
+    fun quietEnabled(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(K_QUIET, false)
+
+    /** 静默时段列表（start to end，按存储顺序；兼容旧版单时段配置）。 */
+    fun quietSegments(ctx: Context): List<Pair<String, String>> {
+        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val raw = sp.getString(K_QUIET_SEGMENTS, null)
+        if (raw != null) {
+            return try {
+                val arr = org.json.JSONArray(raw)
+                (0 until arr.length()).mapNotNull { i ->
+                    val a = arr.optJSONArray(i) ?: return@mapNotNull null
+                    val s = a.optString(0).trim()
+                    val e = a.optString(1).trim()
+                    if (quietMinutes(s) != null && quietMinutes(e) != null) s to e else null
+                }
+            } catch (_: Exception) { emptyList() }
+        }
+        val s = sp.getString(K_QUIET_START, "23:00") ?: "23:00"
+        val e = sp.getString(K_QUIET_END, "07:00") ?: "07:00"
+        return listOf(s to e)
+    }
+
+    /** 静默时段内是否允许 critical 穿透响铃，默认开启。 */
+    fun quietBypass(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(K_QUIET_BYPASS, true)
+
+    fun setQuiet(ctx: Context, enabled: Boolean, segments: List<Pair<String, String>>, bypass: Boolean) {
+        val arr = org.json.JSONArray()
+        segments.forEach { arr.put(org.json.JSONArray().put(it.first).put(it.second)) }
+        val ed = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putBoolean(K_QUIET, enabled)
+            .putBoolean(K_QUIET_BYPASS, bypass)
+            .putString(K_QUIET_SEGMENTS, arr.toString())
+        segments.firstOrNull()?.let { ed.putString(K_QUIET_START, it.first).putString(K_QUIET_END, it.second) }
+        ed.apply()
+    }
+
+    fun quietMinutes(hhmm: String): Int? {
+        val p = hhmm.split(":")
+        if (p.size != 2) return null
+        val h = p[0].toIntOrNull() ?: return null
+        val m = p[1].toIntOrNull() ?: return null
+        if (h !in 0..23 || m !in 0..59) return null
+        return h * 60 + m
+    }
+
+    /** 是否在任一静默时段内（支持跨零点，起止相同视为全天静默）。 */
+    fun inQuietHours(ctx: Context, now: java.util.Calendar = java.util.Calendar.getInstance()): Boolean {
+        if (!quietEnabled(ctx)) return false
+        val mins = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+        return quietSegments(ctx).any { (s0, e0) ->
+            val s = quietMinutes(s0) ?: return@any false
+            val e = quietMinutes(e0) ?: return@any false
+            when {
+                s == e -> true
+                s < e -> mins in s until e
+                else -> mins >= s || mins < e
+            }
+        }
+    }
+
+    /** 下一次静默开始/结束的本地时间毫秒；无有效时段或全是全天静默时返回 null。 */
+    fun nextQuietBoundary(ctx: Context, now: java.util.Calendar = java.util.Calendar.getInstance()): Long? {
+        val boundaries = quietSegments(ctx).flatMap { (s0, e0) ->
+            val s = quietMinutes(s0) ?: return@flatMap emptyList<Int>()
+            val e = quietMinutes(e0) ?: return@flatMap emptyList<Int>()
+            if (s == e) emptyList() else listOf(s, e)
+        }
+        if (boundaries.isEmpty()) return null
+        return boundaries.map { m ->
+            val c = now.clone() as java.util.Calendar
+            c.set(java.util.Calendar.HOUR_OF_DAY, m / 60)
+            c.set(java.util.Calendar.MINUTE, m % 60)
+            c.set(java.util.Calendar.SECOND, 0)
+            c.set(java.util.Calendar.MILLISECOND, 0)
+            if (c.timeInMillis <= now.timeInMillis) c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            c.timeInMillis
+        }.minOrNull()
     }
 
     /** 诊断：累计收到的下行消息帧数 */
@@ -96,11 +194,82 @@ object Store {
 
     fun clearAuth(ctx: Context) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
-            .remove(K_TOKEN).remove(K_USER).remove(K_HISTORY).remove(K_SEQ).apply()
+            .remove(K_TOKEN).remove(K_USER).remove(K_HISTORY).remove(K_SEQ)
+            .remove(K_HIST_SYNCED).remove(K_SUBS).remove(K_CHANNELS).remove(K_COLLAPSED).apply()
     }
 
-    /** 通知 id 偏移：换一个 id 等于发出一条“新通知”，用于让 HyperOS 重新计入未读角标。 */
-    fun idSalt(ctx: Context): Int =
+    // ---------- 通道订阅（服务端账号级同步，本地缓存）与分段折叠状态 ----------
+
+    /** 订阅表：channel -> {subscribed: Boolean, prefs: {notify, bypassQuiet}} */
+    fun subscriptions(ctx: Context): org.json.JSONObject {
+        val raw = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_SUBS, "{}") ?: "{}"
+        return try { org.json.JSONObject(raw) } catch (_: Exception) { org.json.JSONObject() }
+    }
+
+    fun setSubscriptions(ctx: Context, json: String) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(K_SUBS, json).apply()
+    }
+
+    /** 未显式配置的通道：default 默认已订阅，其余默认未订阅（消息进草稿段）。 */
+    fun isSubscribed(ctx: Context, channel: String): Boolean {
+        val ch = channel.ifBlank { "default" }
+        val e = subscriptions(ctx).optJSONObject(ch) ?: return ch == "default"
+        return e.optBoolean("subscribed", true)
+    }
+
+    fun channelPref(ctx: Context, channel: String, key: String, def: Boolean): Boolean {
+        val ch = channel.ifBlank { "default" }
+        val p = subscriptions(ctx).optJSONObject(ch)?.optJSONObject("prefs") ?: return def
+        return p.optBoolean(key, def)
+    }
+
+    fun putSubscription(ctx: Context, channel: String, subscribed: Boolean, prefs: org.json.JSONObject) {
+        val subs = subscriptions(ctx)
+        subs.put(channel, org.json.JSONObject().apply {
+            put("subscribed", subscribed)
+            put("prefs", org.json.JSONObject(prefs.toString()))
+        })
+        setSubscriptions(ctx, subs.toString())
+    }
+
+    /** 是否属于需要提醒的通道：已订阅且未关闭该通道通知。 */
+    fun isAlerting(ctx: Context, e: org.json.JSONObject): Boolean {
+        val ch = e.optString("channel").ifBlank { "default" }
+        return isSubscribed(ctx, ch) && channelPref(ctx, ch, "notify", true)
+    }
+
+    fun collapsed(ctx: Context, key: String, def: Boolean): Boolean {
+        val arr = try {
+            org.json.JSONObject(ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+                .getString(K_COLLAPSED, "{}") ?: "{}")
+        } catch (_: Exception) { org.json.JSONObject() }
+        return if (arr.has(key)) arr.optBoolean(key, def) else def
+    }
+
+    fun setCollapsed(ctx: Context, key: String, value: Boolean = true) {
+        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        val arr = try { org.json.JSONObject(sp.getString(K_COLLAPSED, "{}") ?: "{}") }
+        catch (_: Exception) { org.json.JSONObject() }
+        arr.put(key, value)
+        sp.edit().putString(K_COLLAPSED, arr.toString()).apply()
+    }
+
+    fun channelCache(ctx: Context): org.json.JSONObject {
+        val raw = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_CHANNELS, "{}") ?: "{}"
+        return try { org.json.JSONObject(raw) } catch (_: Exception) { org.json.JSONObject() }
+    }
+
+    fun setChannelCache(ctx: Context, json: String) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(K_CHANNELS, json).apply()
+    }
+
+    fun channelLabel(ctx: Context, channel: String): String {
+        val ch = channel.ifBlank { "default" }
+        val cached = channelCache(ctx).optJSONObject(ch)?.optString("label").orEmpty()
+        return cached.ifBlank { ch }
+    }
+
+    /** 通知 id 偏移：换一个 id 等于发出一条“新通知”，用于让 HyperOS 重新计入未读角标。 */    fun idSalt(ctx: Context): Int =
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(K_SALT, 0)
 
     fun bumpIdSalt(ctx: Context): Int {
@@ -109,13 +278,13 @@ object Store {
         return n
     }
 
-    /** 直接从待确认事件列表计算 critical 数，避免单独存数的角标与列表不同步。 */
+    /** 直接从待确认事件列表计算 critical 数（仅已订阅且开启通知的通道），避免与列表不同步。 */
     fun criticalCount(ctx: Context): Int {
         val arr = try { org.json.JSONArray(events(ctx)) } catch (_: Exception) { return 0 }
         var n = 0
         for (i in 0 until arr.length()) {
             val e = arr.optJSONObject(i) ?: continue
-            if (e.optString("severity").trim() == "critical") n++
+            if (e.optString("severity").trim() == "critical" && isAlerting(ctx, e)) n++
         }
         return n
     }

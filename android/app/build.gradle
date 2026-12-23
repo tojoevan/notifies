@@ -17,6 +17,9 @@ android {
         release {
             // demo 沿用旧版 debug 证书，保证已安装用户可直接升级
             signingConfig signingConfigs.debug
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
 
@@ -24,8 +27,8 @@ android {
         applicationId 'com.notifies.app'
         minSdk 26
         targetSdk 35
-        versionCode 2026122201
-        versionName '0.4.1-beta-202612220038'
+        versionCode 2026122247
+        versionName '0.4.2-beta-202612232255'
     }
 
     applicationVariants.all { variant ->
@@ -39,4 +42,5 @@ dependencies {
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'androidx.core:core:1.13.1'
     implementation 'androidx.work:work-runtime-ktx:2.9.1'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
 }
