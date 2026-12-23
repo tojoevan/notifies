@@ -752,20 +752,17 @@ class MainActivity : Activity() {
     private fun addChannelDialog() {
         val chIn = EditText(this).apply {
             hint = "通道 ID（小写字母/数字/._-，如 infra）"
-            textSize = 14f
-            setTextColor(cTitle)
-            setHintTextColor(cMuted)
             isSingleLine = true
-            setPadding(0, dp(8), 0, 0)
         }
+        cardInput(chIn)
         val lbIn = EditText(this).apply {
             hint = "显示名称（可选，如 基础设施）"
-            textSize = 14f
-            setTextColor(cTitle)
-            setHintTextColor(cMuted)
             isSingleLine = true
-            setPadding(0, dp(4), 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
         }
+        cardInput(lbIn)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(4), dp(20), 0)
@@ -880,13 +877,13 @@ class MainActivity : Activity() {
     private fun showChannelPrefs(channel: String, label: String, subscribed: Boolean, prefs: JSONObject) {
         val nameIn = EditText(this).apply {
             hint = "显示名称（留空则用通道 ID）"
-            textSize = 14f
-            setTextColor(cTitle)
-            setHintTextColor(cMuted)
             isSingleLine = true
             if (label != channel) setText(label)
-            setPadding(0, dp(8), 0, 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
         }
+        cardInput(nameIn)
         val notifyCb = CheckBox(this).apply {
             text = "接收通知（响铃 / 通知栏）"; textSize = 14f; setTextColor(cTitle)
             isChecked = prefs.optBoolean("notify", true)
