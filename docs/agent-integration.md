@@ -1,6 +1,8 @@
 # Agent 接入设计（notifies 服务端 · v1）
 
-> 状态：设计定稿，待实施。依赖「消息信封 v1（channel / kind / fields / mode / group）」先落地。
+> 状态：已实施（2026-12-23，v1）。依赖的「消息信封 v1（channel / kind / fields / mode / group）」已先落地。
+>
+> 实施备注：FastMCP 设 `streamable_http_path="/mcp"`，直接以 `Route("/mcp")` 挂到 FastAPI（不用 Mount，避免 `/mcp → /mcp/` 307 重定向）；前置 `AgentAuthMiddleware` 校验 `nag_` 令牌并把身份放入 ContextVar 供工具读取；`stateless_http=True`、`json_response=True`、关闭 DNS rebinding 校验（由自身 Bearer 鉴权）；`lifespan` 中运行 `mcp.session_manager.run()`。`send_message` 额外接受可选 `channel_label`、`mode`（留空按有无 key 自动判断）。`server/requirements.txt` 用 `mcp>=1.30,<2`；线上安装用 `--no-deps` + 补齐缺失依赖，避免升级既有 starlette/uvicorn/fastapi。
 
 ## 1. 边界（先定死）
 

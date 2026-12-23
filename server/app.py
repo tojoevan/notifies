@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 from collections import deque
+from contextvars import ContextVar
 import json
 import os
 import re
@@ -15,7 +16,10 @@ from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from pydantic import BaseModel
+from starlette.routing import Route
 
 import oidc
 
@@ -143,6 +147,16 @@ _conn.execute("""CREATE TABLE IF NOT EXISTS push_tokens (
 _pt_cols = {r[1] for r in _conn.execute("PRAGMA table_info(push_tokens)").fetchall()}
 if "token_name" not in _pt_cols:
     _conn.execute("ALTER TABLE push_tokens ADD COLUMN token_name TEXT NOT NULL DEFAULT ''")
+# Agent（MCP）令牌：与 App 设备令牌 / 推送令牌完全隔离；明文 nag_ 仅创建时返回一次
+_conn.execute("""CREATE TABLE IF NOT EXISTS agent_tokens (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT NOT NULL UNIQUE,
+    sub TEXT NOT NULL,
+    name TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    last_used_at REAL)""")
 _conn.commit()
 
 
@@ -336,8 +350,12 @@ async def escalator():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     task = asyncio.create_task(escalator())
-    yield
-    task.cancel()
+    # MCP Streamable HTTP 会话管理器（mcp 在模块末尾创建，session_manager 需先 streamable_http_app()）
+    async with mcp.session_manager.run():
+        try:
+            yield
+        finally:
+            task.cancel()
 
 
 app = FastAPI(title="notifies", lifespan=lifespan)
@@ -688,43 +706,145 @@ async def push_token_delete(user: dict = Depends(require_personal_user)):
     return {"ok": True}
 
 
+# ───────────────────────────── Agent 令牌（MCP） ─────────────────────────────
+
+MAX_AGENT_TOKENS = 10
+_AGENT_SCOPES = ("notify:write", "events:read", "events:ack")
+_AGENT_SCOPE_DEFAULT = ["notify:write", "events:read"]
+
+
+class AgentTokenIn(BaseModel):
+    name: str = ""
+    scopes: list[str] | None = None
+    source: str = ""
+
+
+def _agent_item(r) -> dict:
+    have = set((r["scopes"] or "").split(","))
+    return {"id": r["id"], "name": r["name"],
+            "scopes": [s for s in _AGENT_SCOPES if s in have],
+            "source": r["source"], "created_at": r["created_at"],
+            "last_used_at": r["last_used_at"]}
+
+
+def _new_agent_token() -> tuple[str, str]:
+    token = "nag_" + secrets.token_urlsafe(32)
+    return token, _hash_token(token)
+
+
+def _agent_source(owner: str, name: str, explicit: str = "") -> str:
+    """source 由服务端生成并绑定到令牌（agent:<slug>），同用户重复时追加随机后缀。"""
+    raw = (explicit or "").strip().lower()
+    if raw.startswith("agent:"):
+        raw = raw[6:]
+    if not raw:
+        raw = (name or "").lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")[:24]
+    if not slug:
+        slug = "t-" + secrets.token_hex(2)
+    base = "agent:" + slug
+    with _lock:
+        existing = {r["source"] for r in _conn.execute(
+            "SELECT source FROM agent_tokens WHERE sub=?", (owner,)).fetchall()}
+    src = base
+    while src in existing:
+        src = f"{base}-{secrets.token_hex(2)}"
+    return src
+
+
+@app.get("/api/agent-tokens")
+async def agent_tokens_list(user: dict = Depends(require_personal_user)):
+    with _lock:
+        rows = _conn.execute(
+            "SELECT * FROM agent_tokens WHERE sub=? ORDER BY created_at, id",
+            (user["sub"],)).fetchall()
+    return {"items": [_agent_item(r) for r in rows]}
+
+
+@app.post("/api/agent-tokens")
+async def agent_token_create(body: AgentTokenIn | None = None,
+                             user: dict = Depends(require_personal_user)):
+    name = ((body.name if body else "") or "").strip()[:40] or "Agent"
+    want = set((body.scopes if body and body.scopes is not None else _AGENT_SCOPE_DEFAULT))
+    scopes = [s for s in _AGENT_SCOPES if s in want]
+    if not scopes:
+        return JSONResponse({"error": "至少选择一个权限（notify:write / events:read / events:ack）"},
+                            status_code=400)
+    source = _agent_source(user["sub"], name, (body.source if body else "").strip())
+    token, token_hash = _new_agent_token()
+    ts = time.time()
+    with _lock:
+        n = _conn.execute(
+            "SELECT COUNT(*) AS c FROM agent_tokens WHERE sub=?", (user["sub"],)).fetchone()["c"]
+        if n >= MAX_AGENT_TOKENS:
+            return JSONResponse(
+                {"error": f"Agent 令牌最多 {MAX_AGENT_TOKENS} 个，请先撤销不用的"}, status_code=400)
+        _conn.execute(
+            "INSERT INTO agent_tokens(token_hash,sub,name,scopes,source,created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            (token_hash, user["sub"], name, ",".join(scopes), source, ts))
+        row_id = _conn.execute("SELECT last_insert_rowid() AS id").fetchone()["id"]
+        _conn.commit()
+    return {"id": row_id, "name": name, "token": token, "scopes": scopes,
+            "source": source, "created_at": ts, "mcp_url": "/mcp"}
+
+
+@app.delete("/api/agent-tokens/{token_id}")
+async def agent_token_delete(token_id: int, user: dict = Depends(require_personal_user)):
+    with _lock:
+        cur = _conn.execute(
+            "DELETE FROM agent_tokens WHERE id=? AND sub=?", (token_id, user["sub"]))
+        _conn.commit()
+    if not cur.rowcount:
+        return JSONResponse({"error": "令牌不存在"}, status_code=404)
+    return {"ok": True}
+
+
 # ───────────────────────────── 业务 API ─────────────────────────────
 
-@app.post("/api/notify")
-async def notify(n: NotifyIn, user: dict = Depends(require_user)):
-    if n.severity not in SEVERITIES:
-        return JSONResponse({"error": "bad severity"}, status_code=400)
-    click_url = (n.click_url or "").strip()
+class MessageError(Exception):
+    def __init__(self, message: str, status: int = 400, headers: dict | None = None):
+        super().__init__(message)
+        self.message = message
+        self.status = status
+        self.headers = headers
+
+
+async def _ingest(owner: str, source: str, m: dict) -> dict:
+    """校验并写入一条消息（/api/notify 与 MCP send_message 共用）：同 owner+source+key 合并。
+    失败抛 MessageError；成功广播并返回 row2dict。"""
+    severity = str(m.get("severity") or "")
+    if severity not in SEVERITIES:
+        raise MessageError("bad severity")
+    title = str(m.get("title") or "").strip()[:120]
+    if not title:
+        raise MessageError("title 不能为空")
+    click_url = str(m.get("click_url") or "").strip()
     if click_url and not _is_http_url(click_url):
-        return JSONResponse({"error": "click_url 需以 http:// 或 https:// 开头"}, status_code=400)
-    channel = (n.channel or "default").strip() or "default"
+        raise MessageError("click_url 需以 http:// 或 https:// 开头")
+    channel = str(m.get("channel") or "default").strip() or "default"
     if not _CHANNEL_RE.match(channel):
-        return JSONResponse({"error": "bad channel（小写字母数字 . _ -，1-32 位）"}, status_code=400)
-    channel_label = (n.channel_label or "").strip()[:24]
-    kind = (n.kind or "").strip()[:48]
+        raise MessageError("bad channel（小写字母数字 . _ -，1-32 位）")
+    channel_label = str(m.get("channel_label") or "").strip()[:24]
+    kind = str(m.get("kind") or "").strip()[:48]
     if kind and not _KIND_RE.match(kind):
-        return JSONResponse({"error": "bad kind（格式：<领域>.<事件>，如 infra.host_offline）"}, status_code=400)
-    mode = "event" if (n.mode or "state").strip().lower() == "event" else "state"
-    summary = (n.summary or "").strip()[:500]
-    group_key = (n.group or "").strip()[:64]
-    group_label = (n.group_label or "").strip()[:24]
-    fields = _normalize_fields(n.fields)
-    actions = _normalize_actions(n.actions)
-    if user.get("service"):
-        owner = (n.owner or "").strip()
-        if not owner:
-            return _service_owner_conflict()
-    else:
-        owner = user.get("sub") or ""
-        if not owner:
-            return JSONResponse({"error": "无法识别用户"}, status_code=403)
+        raise MessageError("bad kind（格式：<领域>.<事件>，如 infra.host_offline）")
+    mode = "event" if str(m.get("mode") or "state").strip().lower() == "event" else "state"
+    summary = str(m.get("summary") or "").strip()[:500]
+    body = str(m.get("body") or "")
+    raw_data = m.get("data")
+    data = raw_data if isinstance(raw_data, dict) else {}
+    group_key = str(m.get("group") or "").strip()[:64]
+    group_label = str(m.get("group_label") or "").strip()[:24]
+    fields = _normalize_fields(m.get("fields"))
+    actions = _normalize_actions(m.get("actions"))
     wait = _check_notify_rate(owner)
     if wait:
-        return JSONResponse(
-            {"error": f"推送过于频繁，请 {wait} 秒后再试（每分钟最多 {RATE_LIMIT} 条）"},
-            status_code=429, headers={"Retry-After": str(wait)})
+        raise MessageError(
+            f"推送过于频繁，请 {wait} 秒后再试（每分钟最多 {RATE_LIMIT} 条）",
+            429, {"Retry-After": str(wait)})
     ts = now()
-    key = (n.key or "").strip()[:128]
+    key = str(m.get("key") or "").strip()[:128]
     if not key:
         key = "evt_" + secrets.token_hex(4)
         mode = "event"
@@ -736,7 +856,7 @@ async def notify(n: NotifyIn, user: dict = Depends(require_user)):
             i = 0
             while _conn.execute(
                 "SELECT 1 FROM events WHERE owner=? AND source=? AND key=?",
-                (owner, n.source, key)).fetchone():
+                (owner, source, key)).fetchone():
                 i += 1
                 key = f"{base}-{i}" if i > 1 else f"{base}-{secrets.token_hex(2)}"
                 if i > 50:
@@ -744,17 +864,17 @@ async def notify(n: NotifyIn, user: dict = Depends(require_user)):
                     break
         old = _conn.execute(
             "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
-            (owner, n.source, key)).fetchone()
+            (owner, source, key)).fetchone()
         if mode == "state" and old and old["state"] == "active":
             # 同一 key 更新：保留创建时间与升级进度，刷新描述与结构化字段
             _conn.execute(
                 "UPDATE events SET title=?,summary=?,body=?,data=?,click_url=?,actions=?,"
                 "channel=?,channel_label=?,kind=?,mode='state',fields=?,group_key=?,group_label=?,"
                 "updated_at=?,seq=? WHERE owner=? AND source=? AND key=?",
-                (n.title, summary, n.body, json.dumps(n.data), click_url,
+                (title, summary, body, json.dumps(data), click_url,
                  json.dumps(actions, ensure_ascii=False), channel, channel_label, kind,
                  json.dumps(fields, ensure_ascii=False), group_key, group_label, ts, seq,
-                 owner, n.source, key))
+                 owner, source, key))
             kind_out = "update"
         else:
             # 新建或已结束的 key 重新激活：重置升级进度
@@ -764,7 +884,7 @@ async def notify(n: NotifyIn, user: dict = Depends(require_user)):
                 "channel,channel_label,kind,mode,fields,group_key,group_label,"
                 "state,escalate,seq,created_at,updated_at,acked_at,ack_note) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',0,?,?,?,NULL,NULL)",
-                (owner, n.source, key, n.severity, n.title, summary, n.body, json.dumps(n.data),
+                (owner, source, key, severity, title, summary, body, json.dumps(data),
                  click_url, json.dumps(actions, ensure_ascii=False), channel, channel_label, kind,
                  mode, json.dumps(fields, ensure_ascii=False), group_key, group_label,
                  seq, ts, ts))
@@ -772,9 +892,25 @@ async def notify(n: NotifyIn, user: dict = Depends(require_user)):
         _conn.commit()
         row = _conn.execute(
             "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
-            (owner, n.source, key)).fetchone()
+            (owner, source, key)).fetchone()
     await hub.broadcast({"type": kind_out, "event": row2dict(row)}, owner)
     return row2dict(row)
+
+
+@app.post("/api/notify")
+async def notify(n: NotifyIn, user: dict = Depends(require_user)):
+    if user.get("service"):
+        owner = (n.owner or "").strip()
+        if not owner:
+            return _service_owner_conflict()
+    else:
+        owner = user.get("sub") or ""
+        if not owner:
+            return JSONResponse({"error": "无法识别用户"}, status_code=403)
+    try:
+        return await _ingest(owner, n.source, n.model_dump())
+    except MessageError as e:
+        return JSONResponse({"error": e.message}, status_code=e.status, headers=e.headers)
 
 
 @app.post("/api/ack")
@@ -850,10 +986,8 @@ async def history(limit: int = 100, user: dict = Depends(require_personal_user))
     return [row2dict(r) for r in rows]
 
 
-@app.get("/api/channels")
-async def channels(user: dict = Depends(require_personal_user)):
+def _channels_for(owner: str) -> list[dict]:
     """频道目录：从事件聚合（label 取最近非空值、消息数、待确认数、最近时间）+ 账号级订阅状态。"""
-    owner = user["sub"]
     with _lock:
         rows = _conn.execute(
             "SELECT channel, COALESCE(MAX(NULLIF(channel_label,'')),'') AS label, "
@@ -876,7 +1010,12 @@ async def channels(user: dict = Depends(require_personal_user)):
             # 未在 subscriptions 中出现的通道：default 隐式订阅，其余默认未订阅（进草稿）
             "subscribed": subs.get(ch, ch == "default"),
         })
-    return {"channels": out}
+    return out
+
+
+@app.get("/api/channels")
+async def channels(user: dict = Depends(require_personal_user)):
+    return {"channels": _channels_for(user["sub"])}
 
 
 @app.get("/api/subscriptions")
@@ -1038,3 +1177,263 @@ async def index(request: Request):
     if not _resolve_user(request.cookies, request.headers.get("authorization")):
         return FileResponse(os.path.join(STATIC_DIR, "home.html"))
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+# ───────────────────────────── Agent 接入（MCP · Streamable HTTP /mcp） ─────────────────────────────
+
+_agent_ctx: ContextVar[dict | None] = ContextVar("notifies_agent", default=None)
+
+_AGENT_GUIDE = {
+    "kind": "<领域>.<事件>：小写字母/数字/下划线，至少一个点；如 infra.host_offline、infra.cert_expiring、"
+            "service.project_offline、monitor.stopped、backup.completed",
+    "key": "状态型告警传 key（配对键，如主机名/项目名）：同 channel+key 更新合并，resolve_message 消除；"
+           "一次性通知不传 key，自动生成且不可消除",
+    "channel": "消息分组，App 首页按已订阅 channel 分段；新 channel 会进「草稿」段，可先 list_channels 查看",
+    "fields": "补充键值对，最多 10 个：[{\"label\":\"节点\",\"value\":\"GXY_66\",\"format\":\"text\"}]，"
+              "format 可选 text / code / time / duration",
+    "actions": "按钮，最多 5 个：{\"type\":\"ack\",\"label\":\"确认\"} 或 "
+               "{\"type\":\"open_url\",\"label\":\"查看\",\"url\":\"https://...\"}",
+    "limits": "title≤120、summary≤500、data≤4KB；每用户默认 60 条/分钟",
+}
+
+mcp = FastMCP(
+    "notifies",
+    instructions="notifies 告警/通知服务：send_message 发消息（告警或通知）、resolve_message 消除状态型告警、"
+                 "list_channels 查看通道目录与约定、list_messages 查询消息、ack_message 确认消息。",
+    streamable_http_path="/mcp",
+    stateless_http=True,
+    json_response=True,
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+)
+
+
+def _resolve_agent(authorization: str | None) -> dict | None:
+    """校验 Agent 令牌（Bearer nag_...）；返回 {id, sub, name, source, scopes}。"""
+    auth = (authorization or "").strip()
+    if not auth.lower().startswith("bearer "):
+        return None
+    token = auth[7:].strip()
+    if not token.startswith("nag_"):
+        return None
+    ts = time.time()
+    with _lock:
+        row = _conn.execute(
+            "SELECT * FROM agent_tokens WHERE token_hash=?", (_hash_token(token),)).fetchone()
+        if not row:
+            return None
+        if not row["last_used_at"] or ts - row["last_used_at"] > 60:
+            _conn.execute("UPDATE agent_tokens SET last_used_at=? WHERE id=?", (ts, row["id"]))
+            _conn.commit()
+    return {"id": row["id"], "sub": row["sub"], "name": row["name"],
+            "source": row["source"],
+            "scopes": {s for s in (row["scopes"] or "").split(",") if s}}
+
+
+def _current_agent() -> dict:
+    ag = _agent_ctx.get()
+    if not ag:
+        raise ValueError("未授权：缺少或无效的 Agent 令牌")
+    return ag
+
+
+def _need_scope(ag: dict, scope: str) -> None:
+    if scope not in ag["scopes"]:
+        raise ValueError(f"权限不足：当前 Agent 令牌缺少 {scope} 权限")
+
+
+@mcp.tool()
+async def send_message(
+    kind: str,
+    title: str,
+    summary: str = "",
+    severity: str = "info",
+    channel: str = "default",
+    channel_label: str = "",
+    key: str = "",
+    mode: str = "",
+    fields: list[dict] | None = None,
+    group: str = "",
+    group_label: str = "",
+    url: str = "",
+    actions: list[dict] | None = None,
+    data: dict | None = None,
+) -> dict:
+    """发送一条消息（告警/通知）到 notifies。
+
+    - 传 key：状态型告警，同 channel+key 合并更新，之后可用 resolve_message 消除。
+    - 不传 key：一次性通知（自动生成 key，mode=event，不可消除）。
+    - kind 用 `<领域>.<事件>`（如 infra.host_offline、infra.cert_expiring、backup.completed）；severity：critical / warn / info。
+    - channel 决定 App 首页分组与订阅；新 channel 进「草稿」段，可先 list_channels 查看已有通道。
+    - fields: [{"label":"节点","value":"GXY_66","format":"text"}]；actions: [{"type":"ack","label":"确认"}] 或
+      [{"type":"open_url","label":"查看","url":"https://..."}]；url 为点击通知打开的链接。
+    """
+    ag = _current_agent()
+    _need_scope(ag, "notify:write")
+    if not str(kind or "").strip():
+        raise ValueError("kind 不能为空（格式 <领域>.<事件>，如 infra.host_offline）")
+    if not str(title or "").strip():
+        raise ValueError("title 不能为空")
+    has_key = bool(str(key or "").strip())
+    md = str(mode or "").strip().lower()
+    if md not in ("", "state", "event"):
+        raise ValueError("mode 仅支持 state 或 event（留空按有无 key 自动判断）")
+    if md == "state" and not has_key:
+        raise ValueError("mode=state 需要传 key；不传 key 时消息为一次性通知（event）")
+    if not md:
+        md = "state" if has_key else "event"
+    if data is not None and not isinstance(data, dict):
+        raise ValueError("data 必须是对象")
+    if data and len(json.dumps(data, ensure_ascii=False).encode("utf-8")) > 4096:
+        raise ValueError("data 超过 4KB")
+    try:
+        row = await _ingest(ag["sub"], ag["source"], {
+            "kind": kind, "title": title, "summary": summary, "severity": severity,
+            "channel": channel, "channel_label": channel_label, "key": key, "mode": md,
+            "fields": fields or [], "group": group, "group_label": group_label,
+            "click_url": url, "actions": actions or [], "data": data or {},
+        })
+    except MessageError as e:
+        raise ValueError(e.message)
+    return {"ok": True, "channel": row["channel"], "key": row["key"], "mode": row["mode"],
+            "state": row["state"], "kind": row["kind"], "title": row["title"]}
+
+
+@mcp.tool()
+async def resolve_message(channel: str, key: str) -> dict:
+    """消除（恢复）本令牌来源的一条状态型告警：把同 channel+key 的 active 事件置为 resolved 并通知 App。
+    没有 active 事件时幂等返回 changed=false。"""
+    ag = _current_agent()
+    _need_scope(ag, "notify:write")
+    channel = str(channel or "default").strip() or "default"
+    key = str(key or "").strip()
+    if not _CHANNEL_RE.match(channel):
+        raise ValueError("bad channel（小写字母数字 . _ -，1-32 位）")
+    if not key:
+        raise ValueError("key 不能为空")
+    ts = now()
+    with _lock:
+        row = _conn.execute(
+            "SELECT * FROM events WHERE owner=? AND source=? AND channel=? AND key=? AND state='active'",
+            (ag["sub"], ag["source"], channel, key)).fetchone()
+        if not row:
+            return {"ok": True, "changed": False, "channel": channel, "key": key}
+        seq = _next_seq()
+        _conn.execute(
+            "UPDATE events SET state='resolved',updated_at=?,seq=? "
+            "WHERE owner=? AND source=? AND channel=? AND key=? AND state='active'",
+            (ts, seq, ag["sub"], ag["source"], channel, key))
+        _conn.commit()
+        row = _conn.execute(
+            "SELECT * FROM events WHERE owner=? AND source=? AND channel=? AND key=?",
+            (ag["sub"], ag["source"], channel, key)).fetchone()
+    await hub.broadcast({"type": "resolved", "event": row2dict(row)}, ag["sub"])
+    return {"ok": True, "changed": True, "channel": channel, "key": key, "title": row["title"]}
+
+
+@mcp.tool()
+async def list_channels() -> dict:
+    """列出当前账号的消息通道目录（channel、名称、是否已订阅、待确认数、消息数、最近时间）以及 kind/字段约定 guide。"""
+    ag = _current_agent()
+    _need_scope(ag, "events:read")
+    return {"channels": _channels_for(ag["sub"]), "guide": _AGENT_GUIDE}
+
+
+@mcp.tool()
+async def list_messages(channel: str = "", state: str = "all", limit: int = 20) -> dict:
+    """查询最近消息（只读）。channel 留空查全部；state：active / ack / resolved / all；limit 默认 20，最多 50。"""
+    ag = _current_agent()
+    _need_scope(ag, "events:read")
+    st = str(state or "all").strip().lower()
+    if st not in ("active", "ack", "resolved", "all"):
+        raise ValueError("state 仅支持 active / ack / resolved / all")
+    try:
+        n = int(limit or 20)
+    except (TypeError, ValueError):
+        n = 20
+    n = max(1, min(n, 50))
+    ch = str(channel or "").strip()
+    sql = "SELECT * FROM events WHERE owner=?"
+    args: list = [ag["sub"]]
+    if ch:
+        sql += " AND channel=?"
+        args.append(ch)
+    if st != "all":
+        sql += " AND state=?"
+        args.append(st)
+    sql += " ORDER BY created_at DESC LIMIT ?"
+    args.append(n)
+    with _lock:
+        rows = _conn.execute(sql, args).fetchall()
+    out = []
+    for r in rows:
+        item = {k: (r[k] or "") for k in (
+            "channel", "kind", "key", "title", "summary", "severity", "state",
+            "created_at", "updated_at", "ack_note")}
+        item["group"] = r["group_key"] or ""
+        out.append(item)
+    return {"messages": out, "count": len(out)}
+
+
+@mcp.tool()
+async def ack_message(channel: str, key: str, note: str = "") -> dict:
+    """确认（应答）一条待确认消息：把同 channel+key 的 active 事件置为 ack 并写入说明 note，App/Web 同步更新。"""
+    ag = _current_agent()
+    _need_scope(ag, "events:ack")
+    channel = str(channel or "default").strip() or "default"
+    key = str(key or "").strip()
+    if not _CHANNEL_RE.match(channel):
+        raise ValueError("bad channel（小写字母数字 . _ -，1-32 位）")
+    if not key:
+        raise ValueError("key 不能为空")
+    note = str(note or "").strip()[:200]
+    ts = now()
+    with _lock:
+        row = _conn.execute(
+            "SELECT * FROM events WHERE owner=? AND channel=? AND key=? AND state='active' "
+            "ORDER BY updated_at DESC LIMIT 1", (ag["sub"], channel, key)).fetchone()
+        if not row:
+            return {"ok": True, "changed": False, "channel": channel, "key": key}
+        seq = _next_seq()
+        _conn.execute(
+            "UPDATE events SET state='ack',acked_at=?,updated_at=?,ack_note=?,seq=? "
+            "WHERE owner=? AND source=? AND key=? AND state='active'",
+            (ts, ts, note, seq, row["owner"], row["source"], row["key"]))
+        _conn.commit()
+        row = _conn.execute(
+            "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
+            (row["owner"], row["source"], row["key"])).fetchone()
+    await hub.broadcast({"type": "ack", "event": row2dict(row)}, ag["sub"])
+    return {"ok": True, "changed": True, "channel": row["channel"], "key": row["key"],
+            "title": row["title"], "note": note}
+
+
+class AgentAuthMiddleware:
+    """MCP 入口鉴权：Bearer nag_ 令牌；校验通过后把 agent 放进 ContextVar 供工具读取。"""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = {k.decode("latin1").lower(): v.decode("latin1")
+                   for k, v in (scope.get("headers") or [])}
+        agent = _resolve_agent(headers.get("authorization"))
+        if not agent:
+            resp = JSONResponse(
+                {"error": "unauthorized", "hint": "需要 Authorization: Bearer nag_…（Agent 令牌）"},
+                status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            await resp(scope, receive, send)
+            return
+        token = _agent_ctx.set(agent)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _agent_ctx.reset(token)
+
+
+_mcp_http_app = mcp.streamable_http_app()
+# 直接挂 Route（不用 Mount，避免 /mcp → /mcp/ 307）；streamable_http_path 与路由路径一致
+app.router.routes.append(
+    Route("/mcp", endpoint=AgentAuthMiddleware(_mcp_http_app), include_in_schema=False))

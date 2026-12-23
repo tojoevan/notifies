@@ -104,6 +104,8 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | GET/POST | `/api/push-token` | 查看自己的推送令牌列表（id/名称/生成/最近使用） / 新建命名令牌（`{name}`，明文仅返回一次，最多 10 个） |
 | POST | `/api/push-token/{id}/reset` | 重置指定令牌：旧值立即失效，沿用名称返回新令牌（明文仅返回一次） |
 | DELETE | `/api/push-token/{id}` | 删除指定令牌（立即失效）；`DELETE /api/push-token` 仍可撤销自己全部令牌 |
+| GET/POST | `/api/agent-tokens` | 查看自己的 Agent（MCP）令牌列表 / 新建 `{name, scopes?, source?}`（明文 `nag_...` 仅返回一次；scopes: `notify:write,events:read,events:ack`，默认前两个；最多 10 个） |
+| DELETE | `/api/agent-tokens/{id}` | 撤销 Agent 令牌（立即失效，不影响 App 与推送令牌） |
 | POST | `/api/notify` | 发送事件：必填 `source,severity,title`；`key`（缺省自动生成并视为一次性事件）；消息 v1 可选 `channel,channel_label,kind,mode,summary,fields,group,group_label`；`body,data,click_url,actions`（动作白名单，最多 5 项）保留；服务令牌另需 `owner`；`mode=state`（缺省）同用户同 `source+key` 更新不新建，`mode=event` 每次新建 |
 | GET | `/api/channels` | 频道目录：从事件聚合 `channel,label,message_count,active_count,last_at,subscribed`（账号级订阅；未显式订阅时仅 `default` 视为已订阅） |
 | GET | `/api/subscriptions` | 账号级订阅与每通道策略：`{items:{channel:{subscribed,prefs:{notify,bypassQuiet},updated_at}}}`（`device_id=''` 全设备共用，预留设备级覆盖） |
@@ -116,6 +118,19 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | GET | `/api/stats` | 自己的 `{badge, critical}` 角标统计 |
 | GET | `/api/apk` / `/download` | 最新 APK 信息 / 下载 |
 | WS | `/ws?since=<seq>` | 只推送自己的 new/update/escalate/ack/resolved/snapshot；带 `since` 重连时在 snapshot 后补发 `history`（断线期间错过的全部变更，含已结束） |
+| POST | `/mcp` | Agent 接入（MCP Streamable HTTP，JSON 响应，无状态）：`Authorization: Bearer nag_...`；工具 `send_message / resolve_message / list_channels / list_messages / ack_message` |
+
+### Agent 接入（MCP）
+
+- 在面板「Agent 令牌（MCP）」生成 `nag_...` 令牌（按 scope 授权），交给支持远程 MCP 的客户端：端点 `https://notifies.study3d.com/mcp`，Header `Authorization: Bearer nag_...`。
+- 工具 v1（5 个，详见 `docs/agent-integration.md`）：
+  - `send_message(kind, title, summary?, severity?, channel?, key?, mode?, fields?, actions?, group?, group_label?, url?, data?)`：不传 `key` → 一次性通知（`mode=event`，自动生成 key）；传 `key` → 状态型告警（同 `channel+key` 合并）。`owner` 取令牌所属用户，`source` 固定为令牌绑定的 `agent:<name>`。
+  - `resolve_message(channel, key)`：消除本令牌来源的 active 告警（幂等）。
+  - `list_channels()`：频道目录 + kind/字段约定 `guide`。
+  - `list_messages(channel?, state?, limit?)`：最近消息（`state`: active/ack/resolved/all，最多 50 条）。
+  - `ack_message(channel, key, note?)`：确认消息（需 `events:ack` 权限）。
+- agent 发出的消息就是普通事件（同一 `/api/events`、WS 广播与 App 展示链路）；agent 不能改订阅、删事件或管理令牌；新 channel 消息仍进「草稿」段。
+- 验证：`cd server && .venv/bin/python mcp_test.py`（临时库 + 本地服务 + 官方 MCP 客户端，45 项检查）。
 
 ### 服务端环境变量
 
