@@ -118,6 +118,44 @@
       <div id="ended-events"></div>
     </div>
   </div>
+<div class="panel">
+    <h2>我的推送令牌</h2>
+    <div id="pt-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
+    <div id="pt-list"></div>
+    <div class="row" style="margin-top:10px">
+      <input id="pt-new-name" placeholder="令牌名称（如 work）" maxlength="40" style="min-width:140px">
+      <button class="ghost" onclick="genPushToken()">生成新令牌</button>
+      <button class="ghost" id="pt-copy" style="display:none" onclick="copyPushToken()">复制令牌</button>
+    </div>
+    <div class="field" id="pt-box" style="display:none">
+      <input id="pt-value" readonly onclick="this.select()">
+    </div>
+    <div class="field" id="pt-curl-box" style="display:none">
+      <input id="pt-curl" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Agent 令牌（MCP）</h2>
+    <div id="ag-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
+    <div id="ag-list"></div>
+    <div class="row" style="margin-top:10px;align-items:center">
+      <input id="ag-new-name" placeholder="令牌名称（如 workbuddy）" maxlength="40" style="min-width:130px">
+      <label class="ag-chk"><input type="checkbox" id="ag-s-write" checked> 发消息</label>
+      <label class="ag-chk"><input type="checkbox" id="ag-s-read" checked> 查消息</label>
+      <label class="ag-chk"><input type="checkbox" id="ag-s-ack"> 确认</label>
+      <button class="ghost" onclick="genAgentToken()">生成 Agent 令牌</button>
+    </div>
+    <div class="field" id="ag-box" style="display:none">
+      <input id="ag-value" readonly onclick="this.select()">
+    </div>
+    <div class="field" id="ag-mcp-box" style="display:none">
+      <input id="ag-mcp" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
+    </div>
+    <div id="ag-hint" style="color:var(--mut);font-size:12px;margin-top:8px;display:none">
+      MCP 端点：<code id="ag-url"></code> · Header：<code>Authorization: Bearer &lt;令牌&gt;</code>；HTTP API（/api/notify 等）仍用上面的推送令牌。
+    </div>
+  </div>
 </div>
 
 <script>
@@ -372,42 +410,3 @@ init();
 </script>
 </body>
 </html>
-  <div class="panel">
-    <h2>我的推送令牌</h2>
-    <div id="pt-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
-    <div id="pt-list"></div>
-    <div class="row" style="margin-top:10px">
-      <input id="pt-new-name" placeholder="令牌名称（如 work）" maxlength="40" style="min-width:140px">
-      <button class="ghost" onclick="genPushToken()">生成新令牌</button>
-      <button class="ghost" id="pt-copy" style="display:none" onclick="copyPushToken()">复制令牌</button>
-    </div>
-    <div class="field" id="pt-box" style="display:none">
-      <input id="pt-value" readonly onclick="this.select()">
-    </div>
-    <div class="field" id="pt-curl-box" style="display:none">
-      <input id="pt-curl" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
-    </div>
-  </div>
-
-  <div class="panel">
-    <h2>Agent 令牌（MCP）</h2>
-    <div id="ag-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
-    <div id="ag-list"></div>
-    <div class="row" style="margin-top:10px;align-items:center">
-      <input id="ag-new-name" placeholder="令牌名称（如 workbuddy）" maxlength="40" style="min-width:130px">
-      <label class="ag-chk"><input type="checkbox" id="ag-s-write" checked> 发消息</label>
-      <label class="ag-chk"><input type="checkbox" id="ag-s-read" checked> 查消息</label>
-      <label class="ag-chk"><input type="checkbox" id="ag-s-ack"> 确认</label>
-      <button class="ghost" onclick="genAgentToken()">生成 Agent 令牌</button>
-    </div>
-    <div class="field" id="ag-box" style="display:none">
-      <input id="ag-value" readonly onclick="this.select()">
-    </div>
-    <div class="field" id="ag-mcp-box" style="display:none">
-      <input id="ag-mcp" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
-    </div>
-    <div id="ag-hint" style="color:var(--mut);font-size:12px;margin-top:8px;display:none">
-      MCP 端点：<code id="ag-url"></code> · Header：<code>Authorization: Bearer &lt;令牌&gt;</code>；HTTP API（/api/notify 等）仍用上面的推送令牌。
-    </div>
-  </div>
-
