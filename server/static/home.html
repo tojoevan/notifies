@@ -23,8 +23,11 @@
                align-items:center;justify-content:center}
   .beta{font-style:normal;font-size:11px;line-height:17px;padding:0 7px;border-radius:999px;
         background:var(--primary-soft);color:var(--primary);font-weight:600}
+  .lic{display:inline-flex;line-height:0}
+  .lic img{display:block}
   .nav{display:flex;align-items:center;gap:18px}
   .nav a:not(.btn){color:var(--mut);text-decoration:none;font-size:13px}
+  .nav .btn{white-space:nowrap;flex:none}
   .nav a:not(.btn):hover{color:var(--txt)}
   .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;
        border:0;border-radius:9px;padding:11px 20px;font-size:14px;font-weight:600;
@@ -104,7 +107,9 @@
     .wrap{padding:0 16px calc(36px + env(safe-area-inset-bottom))}
     .top{min-height:58px}
     .brand span.desc{display:none}
-    .nav{gap:12px}
+    .brand{gap:6px}
+    .nav{gap:8px}
+    .lic img{width:84px;height:14px}
     .nav a.docs{display:none}
     .hero{padding:34px 0 30px;gap:26px}
     .hero h1{font-size:28px}
@@ -126,6 +131,7 @@
     <div class="brand">
       <span class="mark"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z" fill="#fff"/></svg></span>
       notifies<span class="desc" style="color:var(--mut);font-weight:400;font-size:12px">自托管告警通知</span><em class="beta">Beta</em>
+      <a class="lic" href="https://github.com/the-shop/mitnc/blob/main/LICENSE" target="_blank" rel="noopener" title="MITNC-1.0 许可证"><img src="license-mitnc.svg" alt="License: MITNC-1.0" width="120" height="20"></a>
     </div>
     <nav class="nav">
       <a class="docs" href="https://github.com/tojoevan/notifies#readme" target="_blank" rel="noopener">文档</a>
