@@ -741,21 +741,75 @@ class MainActivity : Activity() {
     }
 
     /** 保存通道订阅/策略到本地与服务端，并即时重算通知、角标与界面。 */
-    private fun saveChannel(ch: String, subscribed: Boolean, prefs: JSONObject) {
-        NotifyService.saveSubscription(this, ch, subscribed, prefs)
+    private fun saveChannel(ch: String, subscribed: Boolean, prefs: JSONObject, label: String = "") {
+        NotifyService.saveSubscription(this, ch, subscribed, prefs, label)
         NotifyService.instance?.refreshQuiet()
         renderPending()
         renderChannels()
     }
 
-    /** 服务页「消息通道」：列出频道（订阅状态 + 待确认数），点击行设置策略。 */
+    /** 手工添加/订阅一个通道（还没有消息也可以先订阅，等后端/Agent 往该 channel 发消息）。 */
+    private fun addChannelDialog() {
+        val chIn = EditText(this).apply {
+            hint = "通道 ID（小写字母/数字/._-，如 infra）"
+            textSize = 14f
+            setTextColor(cTitle)
+            setHintTextColor(cMuted)
+            isSingleLine = true
+            setPadding(0, dp(8), 0, 0)
+        }
+        val lbIn = EditText(this).apply {
+            hint = "显示名称（可选，如 基础设施）"
+            textSize = 14f
+            setTextColor(cTitle)
+            setHintTextColor(cMuted)
+            isSingleLine = true
+            setPadding(0, dp(4), 0, 0)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(4), dp(20), 0)
+            addView(TextView(this@MainActivity).apply {
+                text = "订阅后该通道的消息会独立分段显示并正常提醒；未订阅时消息静默进「草稿」段。"
+                textSize = 12f; setTextColor(cMuted); setPadding(0, dp(8), 0, 0)
+            })
+            addView(chIn); addView(lbIn)
+        }
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("添加通道")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setNegativeButton("取消", null)
+            .setPositiveButton("添加并订阅", null)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val ch = chIn.text.toString().trim().lowercase()
+                val label = lbIn.text.toString().trim().take(24)
+                if (!Regex("^[a-z0-9][a-z0-9._-]{0,31}$").matches(ch)) {
+                    Toast.makeText(this, "通道 ID 只能是小写字母/数字/._-，1-32 位", Toast.LENGTH_SHORT).show()
+                    return@setOnClickListener
+                }
+                saveChannel(ch, true, JSONObject().apply {
+                    put("notify", true); put("bypassQuiet", false)
+                }, label)
+                Toast.makeText(this, "已订阅通道「${label.ifBlank { ch }}」", Toast.LENGTH_SHORT).show()
+                dlg.dismiss()
+            }
+        }
+        dlg.show()
+    }
+
+    /** 服务页「消息通道」：列出频道（订阅状态 + 待确认数），点击行设置策略，底部可手工添加通道。 */
     private fun renderChannels() {
         if (!::channelsBox.isInitialized) return
         channelsBox.removeAllViews()
         val cache = Store.channelCache(this)
+        val subs = Store.subscriptions(this)
         val keys = LinkedHashSet<String>()
         val it = cache.keys()
         while (it.hasNext()) keys.add(it.next())
+        val sk = subs.keys()
+        while (sk.hasNext()) keys.add(sk.next())
         for (raw in listOf(Store.events(this), Store.history(this))) {
             val arr = try { JSONArray(raw) } catch (_: Exception) { continue }
             for (i in 0 until arr.length()) {
@@ -767,13 +821,13 @@ class MainActivity : Activity() {
             channelsBox.addView(TextView(this).apply {
                 text = "暂无通道消息"; textSize = 12f; setTextColor(cMuted); setPadding(0, dp(2), 0, 0)
             })
-            return
         }
         for (ch in keys) {
             val obj = cache.optJSONObject(ch)
-            val label = obj?.optString("label").orEmpty().ifBlank { ch }
+            val sub = subs.optJSONObject(ch)
+            val label = obj?.optString("label").orEmpty().ifBlank { sub?.optString("label").orEmpty() }.ifBlank { ch }
             val subscribed = Store.isSubscribed(this, ch)
-            val prefs = Store.subscriptions(this).optJSONObject(ch)?.optJSONObject("prefs") ?: JSONObject()
+            val prefs = sub?.optJSONObject("prefs") ?: JSONObject()
             val left = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
@@ -800,7 +854,7 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     leftMargin = dp(8)
                 }
-                setOnClickListener { saveChannel(ch, !Store.isSubscribed(this@MainActivity, ch), prefs) }
+                setOnClickListener { saveChannel(ch, !Store.isSubscribed(this@MainActivity, ch), prefs, label) }
             }
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -813,6 +867,13 @@ class MainActivity : Activity() {
             }
             channelsBox.addView(row)
         }
+        channelsBox.addView(TextView(this).apply {
+            text = "＋ 添加通道（按 channel ID 订阅）"
+            textSize = 12f
+            setTextColor(cAccent)
+            setPadding(0, dp(10), 0, dp(2))
+            setOnClickListener { addChannelDialog() }
+        })
     }
 
     /** 单通道策略设置：是否接收通知、是否在静默时段仍提醒。 */

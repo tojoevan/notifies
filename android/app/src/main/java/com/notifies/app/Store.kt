@@ -223,11 +223,13 @@ object Store {
         return p.optBoolean(key, def)
     }
 
-    fun putSubscription(ctx: Context, channel: String, subscribed: Boolean, prefs: org.json.JSONObject) {
+    fun putSubscription(ctx: Context, channel: String, subscribed: Boolean, prefs: org.json.JSONObject, label: String = "") {
         val subs = subscriptions(ctx)
+        val oldLabel = subs.optJSONObject(channel)?.optString("label").orEmpty()
         subs.put(channel, org.json.JSONObject().apply {
             put("subscribed", subscribed)
             put("prefs", org.json.JSONObject(prefs.toString()))
+            put("label", label.ifBlank { oldLabel })
         })
         setSubscriptions(ctx, subs.toString())
     }
@@ -266,7 +268,9 @@ object Store {
     fun channelLabel(ctx: Context, channel: String): String {
         val ch = channel.ifBlank { "default" }
         val cached = channelCache(ctx).optJSONObject(ch)?.optString("label").orEmpty()
-        return cached.ifBlank { ch }
+        if (cached.isNotBlank()) return cached
+        val sub = subscriptions(ctx).optJSONObject(ch)?.optString("label").orEmpty()
+        return sub.ifBlank { ch }
     }
 
     /** 通知 id 偏移：换一个 id 等于发出一条“新通知”，用于让 HyperOS 重新计入未读角标。 */    fun idSalt(ctx: Context): Int =

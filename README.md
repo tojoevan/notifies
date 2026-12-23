@@ -108,8 +108,8 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | DELETE | `/api/agent-tokens/{id}` | 撤销 Agent 令牌（立即失效，不影响 App 与推送令牌） |
 | POST | `/api/notify` | 发送事件：必填 `source,severity,title`；`key`（缺省自动生成并视为一次性事件）；消息 v1 可选 `channel,channel_label,kind,mode,summary,fields,group,group_label`；`body,data,click_url,actions`（动作白名单，最多 5 项）保留；服务令牌另需 `owner`；`mode=state`（缺省）同用户同 `source+key` 更新不新建，`mode=event` 每次新建 |
 | GET | `/api/channels` | 频道目录：从事件聚合 `channel,label,message_count,active_count,last_at,subscribed`（账号级订阅；未显式订阅时仅 `default` 视为已订阅） |
-| GET | `/api/subscriptions` | 账号级订阅与每通道策略：`{items:{channel:{subscribed,prefs:{notify,bypassQuiet},updated_at}}}`（`device_id=''` 全设备共用，预留设备级覆盖） |
-| PUT | `/api/subscriptions/{channel}` | 设置单通道订阅/策略：`{subscribed,prefs}`，服务端按时间 LWW 覆盖，多端同步 |
+| GET | `/api/subscriptions` | 账号级订阅与每通道策略：`{items:{channel:{subscribed,prefs:{notify,bypassQuiet},label,updated_at}}}`（`device_id=''` 全设备共用，预留设备级覆盖） |
+| PUT | `/api/subscriptions/{channel}` | 设置单通道订阅/策略：`{subscribed,prefs,label?}`（`label` 显示名，省略则保留原值），服务端按时间 LWW 覆盖，多端同步；`/api/channels` 同时并入仅订阅、尚无消息的通道 |
 | POST | `/api/ack` | 确认自己的事件：`{source,key,note}` |
 | POST | `/api/resolved` | 恢复自己的事件：`{source,key}` |
 | GET | `/api/events?state=active` | 自己的事件列表；带 `?since=<seq>` 返回该序号之后的全部变更（含已 ack/resolved），供断线补拉 |

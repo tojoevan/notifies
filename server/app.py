@@ -126,8 +126,12 @@ _conn.execute("""CREATE TABLE IF NOT EXISTS subscriptions (
     channel TEXT NOT NULL,
     subscribed INTEGER NOT NULL DEFAULT 1,
     prefs TEXT NOT NULL DEFAULT '{}',
+    label TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
     PRIMARY KEY (owner, device_id, channel))""")
+_sub_cols = [r[1] for r in _conn.execute("PRAGMA table_info(subscriptions)").fetchall()]
+if "label" not in _sub_cols:
+    _conn.execute("ALTER TABLE subscriptions ADD COLUMN label TEXT NOT NULL DEFAULT ''")
 _conn.commit()
 _conn.execute("""CREATE TABLE IF NOT EXISTS sessions (
     sid TEXT PRIMARY KEY, sub TEXT, username TEXT, name TEXT, email TEXT,
@@ -253,6 +257,7 @@ class NotifyIn(BaseModel):
 class SubscriptionIn(BaseModel):
     subscribed: bool = True
     prefs: dict = {}
+    label: str | None = None
 
 
 def _is_http_url(u: str) -> bool:
@@ -987,7 +992,7 @@ async def history(limit: int = 100, user: dict = Depends(require_personal_user))
 
 
 def _channels_for(owner: str) -> list[dict]:
-    """频道目录：从事件聚合（label 取最近非空值、消息数、待确认数、最近时间）+ 账号级订阅状态。"""
+    """频道目录：从事件聚合（label 取最近非空值、消息数、待确认数、最近时间），并并入仅订阅、尚无消息的频道。"""
     with _lock:
         rows = _conn.execute(
             "SELECT channel, COALESCE(MAX(NULLIF(channel_label,'')),'') AS label, "
@@ -995,20 +1000,33 @@ def _channels_for(owner: str) -> list[dict]:
             "SUM(CASE WHEN state='active' THEN 1 ELSE 0 END) AS active_count, "
             "MAX(created_at) AS last_at "
             "FROM events WHERE owner=? GROUP BY channel ORDER BY last_at DESC", (owner,)).fetchall()
-        subs = {r["channel"]: bool(r["subscribed"]) for r in _conn.execute(
-            "SELECT channel, subscribed FROM subscriptions WHERE owner=? AND device_id=''",
-            (owner,)).fetchall()}
+        sub_rows = _conn.execute(
+            "SELECT channel, subscribed, label FROM subscriptions WHERE owner=? AND device_id=''",
+            (owner,)).fetchall()
+    subs = {r["channel"]: r for r in sub_rows}
     out = []
+    seen = set()
     for r in rows:
         ch = r["channel"]
+        seen.add(ch)
+        sub = subs.get(ch)
         out.append({
             "channel": ch,
-            "label": r["label"] or ch,
+            "label": (r["label"] or (sub["label"] if sub else "") or ch),
             "message_count": r["message_count"],
             "active_count": r["active_count"],
             "last_at": r["last_at"],
             # 未在 subscriptions 中出现的通道：default 隐式订阅，其余默认未订阅（进草稿）
-            "subscribed": subs.get(ch, ch == "default"),
+            "subscribed": bool(sub["subscribed"]) if sub else ch == "default",
+        })
+    for ch, sub in subs.items():
+        if ch in seen:
+            continue
+        # 手工添加/订阅但还没有消息的频道
+        out.append({
+            "channel": ch, "label": sub["label"] or ch,
+            "message_count": 0, "active_count": 0, "last_at": "",
+            "subscribed": bool(sub["subscribed"]),
         })
     return out
 
@@ -1031,7 +1049,7 @@ async def get_subscriptions(user: dict = Depends(require_personal_user)):
         except Exception:
             prefs = {}
         items[r["channel"]] = {"subscribed": bool(r["subscribed"]), "prefs": prefs,
-                               "updated_at": r["updated_at"]}
+                               "label": r["label"] or "", "updated_at": r["updated_at"]}
     return {"items": items}
 
 
@@ -1044,13 +1062,18 @@ async def put_subscription(channel: str, body: SubscriptionIn,
     clean = {k: bool(v) for k, v in prefs.items() if k in _SUB_PREF_KEYS}
     ts = now()
     with _lock:
+        old = _conn.execute(
+            "SELECT label FROM subscriptions WHERE owner=? AND device_id='' AND channel=?",
+            (user["sub"], channel)).fetchone()
+        label = (body.label or "").strip()[:24] if body.label is not None else (old["label"] if old else "")
         _conn.execute(
-            "INSERT OR REPLACE INTO subscriptions(owner,device_id,channel,subscribed,prefs,updated_at) "
-            "VALUES (?,?,?,?,?,?)",
+            "INSERT OR REPLACE INTO subscriptions(owner,device_id,channel,subscribed,prefs,label,updated_at) "
+            "VALUES (?,?,?,?,?,?,?)",
             (user["sub"], "", channel, 1 if body.subscribed else 0,
-             json.dumps(clean, ensure_ascii=False), ts))
+             json.dumps(clean, ensure_ascii=False), label, ts))
         _conn.commit()
-    return {"channel": channel, "subscribed": body.subscribed, "prefs": clean, "updated_at": ts}
+    return {"channel": channel, "subscribed": body.subscribed, "prefs": clean,
+            "label": label, "updated_at": ts}
 
 
 @app.get("/api/poll")
