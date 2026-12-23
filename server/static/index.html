@@ -85,18 +85,6 @@
   <h1>notifies<em class="beta">Beta</em> <small>· 控制台</small></h1>
   <div class="tag"><span id="ws-state">连接中…</span> · <span id="who"></span><span id="dl-wrap" style="display:none"> · <a href="/download" id="dl" style="color:var(--mut);font-weight:600">下载 Android 客户端</a></span> · <a href="/auth/logout" style="color:var(--mut)">退出登录</a></div>
 
-  <div class="stats">
-    <div class="stat"><b id="s-badge">0</b><span>角标（未确认 Critical + 未读 Warn）</span></div>
-    <div class="stat"><b id="s-critical">0</b><span>未确认 Critical</span></div>
-  </div>
-  <div id="summary" class="summary">统计加载中…</div>
-
-  <div class="panel">
-    <h2>故障时长趋势 <span class="pill">近 14 天</span></h2>
-    <div id="trend" class="trend"></div>
-    <div class="trend-note">按故障发生日统计自动恢复事件的总时长 · 悬停查看明细</div>
-  </div>
-
   <div class="panel">
     <h2>发送通知</h2>
     <div class="row">
@@ -110,43 +98,16 @@
     </div>
   </div>
 
-  <div class="panel">
-    <h2>我的推送令牌</h2>
-    <div id="pt-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
-    <div id="pt-list"></div>
-    <div class="row" style="margin-top:10px">
-      <input id="pt-new-name" placeholder="令牌名称（如 work）" maxlength="40" style="min-width:140px">
-      <button class="ghost" onclick="genPushToken()">生成新令牌</button>
-      <button class="ghost" id="pt-copy" style="display:none" onclick="copyPushToken()">复制令牌</button>
-    </div>
-    <div class="field" id="pt-box" style="display:none">
-      <input id="pt-value" readonly onclick="this.select()">
-    </div>
-    <div class="field" id="pt-curl-box" style="display:none">
-      <input id="pt-curl" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
-    </div>
+  <div class="stats">
+    <div class="stat"><b id="s-badge">0</b><span>角标（未确认 Critical + 未读 Warn）</span></div>
+    <div class="stat"><b id="s-critical">0</b><span>未确认 Critical</span></div>
   </div>
+  <div id="summary" class="summary">统计加载中…</div>
 
   <div class="panel">
-    <h2>Agent 令牌（MCP）</h2>
-    <div id="ag-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
-    <div id="ag-list"></div>
-    <div class="row" style="margin-top:10px;align-items:center">
-      <input id="ag-new-name" placeholder="令牌名称（如 workbuddy）" maxlength="40" style="min-width:130px">
-      <label class="ag-chk"><input type="checkbox" id="ag-s-write" checked> 发消息</label>
-      <label class="ag-chk"><input type="checkbox" id="ag-s-read" checked> 查消息</label>
-      <label class="ag-chk"><input type="checkbox" id="ag-s-ack"> 确认</label>
-      <button class="ghost" onclick="genAgentToken()">生成 Agent 令牌</button>
-    </div>
-    <div class="field" id="ag-box" style="display:none">
-      <input id="ag-value" readonly onclick="this.select()">
-    </div>
-    <div class="field" id="ag-mcp-box" style="display:none">
-      <input id="ag-mcp" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
-    </div>
-    <div id="ag-hint" style="color:var(--mut);font-size:12px;margin-top:8px;display:none">
-      MCP 端点：<code id="ag-url"></code> · Header：<code>Authorization: Bearer &lt;令牌&gt;</code>；HTTP API（/api/notify 等）仍用上面的推送令牌。
-    </div>
+    <h2>故障时长趋势 <span class="pill">近 14 天</span></h2>
+    <div id="trend" class="trend"></div>
+    <div class="trend-note">按故障发生日统计自动恢复事件的总时长 · 悬停查看明细</div>
   </div>
 
   <div class="panel">
@@ -267,10 +228,12 @@ function upsert(e){
 async function refreshStats(){ const s = await api('/api/stats'); $('s-badge').textContent=s.badge; $('s-critical').textContent=s.critical; }
 
 async function send(sev){
-  const title = $('f-title').value.trim() || ({critical:'服务器离线：GXY_66',warn:'证书 7 天后到期：study3d.com',info:'备份完成'}[sev]);
+  const title = $('f-title').value.trim() || ({critical:'紧急告警示例',warn:'警告示例',info:'信息示例'}[sev]);
   const key = $('f-key').value.trim() || (sev+'-'+Date.now());
-  await api('/api/notify',{method:'POST',body:JSON.stringify({source:'test',key,severity:sev,title,
-    body:'控制台手动触发',data:{}})});
+  const r = await fetch('/api/notify',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({source:'test',key,severity:sev,title,body:'由控制台发送',data:{}})});
+  if (r.status === 401) { location.href = '/auth/login'; return; }
+  if (!r.ok) { const d = await r.json().catch(()=>({})); alert(d.error || d.detail || `发送失败（HTTP ${r.status}）`); return; }
   $('f-title').value=''; $('f-key').value='';
 }
 async function act(op,source,key){ await api('/api/'+op,{method:'POST',body:JSON.stringify({source,key})}); }
@@ -383,13 +346,24 @@ async function init(){
   });
   const list = await api('/api/events');
   list.forEach(upsert); await refreshStats(); render();
+  connectWs();
+}
+let lastSeq = 0, wsTimer = null, wsDelay = 1000;
+function connectWs(){
   const proto = location.protocol==='https:'?'wss':'ws';
-  const ws = new WebSocket(`${proto}://${location.host}/ws`);
-  ws.onopen = ()=> $('ws-state').textContent='已连接';
-  ws.onclose = ()=> $('ws-state').textContent='断开';
+  const ws = new WebSocket(`${proto}://${location.host}/ws?since=${lastSeq}`);
+  ws.onopen = ()=>{ wsDelay = 1000; $('ws-state').textContent='已连接'; };
+  ws.onclose = ()=>{
+    $('ws-state').textContent='断开，正在重连…';
+    clearTimeout(wsTimer);
+    wsTimer = setTimeout(connectWs, wsDelay);
+    wsDelay = Math.min(wsDelay * 2, 30000);
+  };
   ws.onmessage = m=>{
     const d = JSON.parse(m.data);
-    if(d.type==='snapshot'){ events=new Map(); d.events.forEach(upsert); }
+    if (d.seq && d.seq > lastSeq) lastSeq = d.seq;
+    if(d.type==='snapshot'){ events=new Map(); (d.events||[]).forEach(upsert); }
+    else if(d.type==='history'){ (d.events||[]).forEach(upsert); }
     else if(d.event) upsert(d.event);
     refreshStats();
   };
@@ -398,3 +372,42 @@ init();
 </script>
 </body>
 </html>
+  <div class="panel">
+    <h2>我的推送令牌</h2>
+    <div id="pt-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
+    <div id="pt-list"></div>
+    <div class="row" style="margin-top:10px">
+      <input id="pt-new-name" placeholder="令牌名称（如 work）" maxlength="40" style="min-width:140px">
+      <button class="ghost" onclick="genPushToken()">生成新令牌</button>
+      <button class="ghost" id="pt-copy" style="display:none" onclick="copyPushToken()">复制令牌</button>
+    </div>
+    <div class="field" id="pt-box" style="display:none">
+      <input id="pt-value" readonly onclick="this.select()">
+    </div>
+    <div class="field" id="pt-curl-box" style="display:none">
+      <input id="pt-curl" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Agent 令牌（MCP）</h2>
+    <div id="ag-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
+    <div id="ag-list"></div>
+    <div class="row" style="margin-top:10px;align-items:center">
+      <input id="ag-new-name" placeholder="令牌名称（如 workbuddy）" maxlength="40" style="min-width:130px">
+      <label class="ag-chk"><input type="checkbox" id="ag-s-write" checked> 发消息</label>
+      <label class="ag-chk"><input type="checkbox" id="ag-s-read" checked> 查消息</label>
+      <label class="ag-chk"><input type="checkbox" id="ag-s-ack"> 确认</label>
+      <button class="ghost" onclick="genAgentToken()">生成 Agent 令牌</button>
+    </div>
+    <div class="field" id="ag-box" style="display:none">
+      <input id="ag-value" readonly onclick="this.select()">
+    </div>
+    <div class="field" id="ag-mcp-box" style="display:none">
+      <input id="ag-mcp" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
+    </div>
+    <div id="ag-hint" style="color:var(--mut);font-size:12px;margin-top:8px;display:none">
+      MCP 端点：<code id="ag-url"></code> · Header：<code>Authorization: Bearer &lt;令牌&gt;</code>；HTTP API（/api/notify 等）仍用上面的推送令牌。
+    </div>
+  </div>
+
