@@ -63,7 +63,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val PAGE_SIZE = 6
-        private val showDeleteChannel = false
     }
 
     /** 服务运行/连接状态变化时由 NotifyService 广播，即时刷新按钮与状态标签。 */
@@ -906,7 +905,7 @@ class MainActivity : Activity() {
             addView(notifyCb); addView(bypassCb)
         }
         lateinit var dlg: AlertDialog
-        if (showDeleteChannel && channel != "default") {
+        if (channel != "default") {
             box.addView(TextView(this).apply {
                 text = "删除通道"
                 textSize = 14f
