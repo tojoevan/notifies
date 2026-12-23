@@ -54,6 +54,10 @@
   .tb-bar{width:100%;max-width:36px;background:#f5a524;border-radius:4px 4px 0 0}
   .tb-lbl{font-size:11px;color:var(--mut);white-space:nowrap}
   .trend-note{color:var(--mut);font-size:12px;margin-top:8px}
+  .foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+        color:var(--mut);font-size:12px;padding:8px 0 0}
+  .foot a{color:var(--mut);text-decoration:none}
+  .foot a:hover{color:var(--txt)}
   @media (max-width:640px){
     .wrap{padding:18px 14px calc(40px + env(safe-area-inset-bottom))}
     h1{font-size:18px}
@@ -156,6 +160,11 @@
       MCP 端点：<code id="ag-url"></code> · Header：<code>Authorization: Bearer &lt;令牌&gt;</code>；HTTP API（/api/notify 等）仍用上面的推送令牌。
     </div>
   </div>
+
+  <footer class="foot">
+    <span>notifies · 源码开放 / 自托管告警通知</span>
+    <span><a href="https://github.com/tojoevan/notifies" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/tojoevan/notifies#readme" target="_blank" rel="noopener">文档</a> · <a href="/auth/logout">退出登录</a></span>
+  </footer>
 </div>
 
 <script>
