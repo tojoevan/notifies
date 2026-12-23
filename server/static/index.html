@@ -19,17 +19,39 @@
   .lic{flex:none;line-height:0}
   .lic img{display:block;width:120px;height:20px}
   .beta{display:inline-block;font-style:normal;font-size:11px;line-height:17px;padding:0 7px;border-radius:999px;background:#eaf0ff;color:#3e63dd;font-weight:600;margin-left:6px;vertical-align:1px}
-  .tag{color:var(--mut);font-size:12px;margin-bottom:22px}
-  .stats{display:flex;gap:12px;margin-bottom:22px}
-  .stat{flex:1;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 16px}
-  .stat b{font-size:24px;display:block}.stat span{color:var(--mut);font-size:12px}
-  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:20px}
-  .panel h2{font-size:14px;margin:0 0 14px;color:var(--mut);font-weight:600}
+  .tag{color:var(--mut);font-size:12px;margin-bottom:16px}
+  .tag a{color:var(--mut)}
+  .grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:16px;align-items:start}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+  .panel h2{font-size:14px;margin:0 0 12px;color:var(--mut);font-weight:600;display:flex;align-items:center;gap:8px}
+  details.panel{padding:0}
+  details.panel>summary{list-style:none;cursor:pointer;padding:14px 16px;display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mut);font-weight:600}
+  details.panel>summary::-webkit-details-marker{display:none}
+  details.panel>summary::after{content:"展开";margin-left:auto;font-size:12px;font-weight:500;color:var(--mut)}
+  details.panel[open]>summary::after{content:"收起"}
+  details.panel[open]>summary{border-bottom:1px solid var(--line)}
+  .dbody{padding:12px 16px 16px}
+  .ov{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;color:var(--mut);margin-bottom:12px}
+  .ov b{color:var(--txt);font-size:16px;font-weight:600;margin-right:4px}
+  .ov span{white-space:nowrap}
+  #summary{display:contents}
+  .ev-grp{margin-bottom:4px}
+  .ev-grp:last-child{margin-bottom:0}
+  .ev-gh{display:flex;align-items:center;gap:8px;padding:10px 0 0;font-size:12px;color:var(--mut)}
+  .ev-gh b{color:var(--txt);font-size:13px;font-weight:600}
+  .ev-gh .gch{font-size:11px;padding:1px 7px;border-radius:20px;background:#f2f4f7}
+  .ev-gh .gcnt{margin-left:auto}
+  details.more{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+  details.more>summary{list-style:none;cursor:pointer;color:var(--mut);font-size:12px;font-weight:600}
+  details.more>summary::-webkit-details-marker{display:none}
+  details.more>summary::before{content:"▸ "}
+  details.more[open]>summary::before{content:"▾ "}
   .pt-item{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line)}
   .pt-item:last-child{border-bottom:0}
   .pt-main{min-width:0}.pt-main b{display:block;word-break:break-all}
   .pt-main span{color:var(--mut);font-size:12px}
   .pt-acts{display:flex;gap:6px;flex:none}
+  .ch-info{color:var(--mut);font-size:12px;margin-top:2px;overflow-wrap:anywhere}
   .ag-chk{display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--mut);white-space:nowrap;cursor:pointer}
   .ag-chk input{flex:none;width:auto;padding:0;margin:0}
   .row{display:flex;gap:10px;flex-wrap:wrap}
@@ -40,7 +62,7 @@
   .field{display:flex;gap:8px;margin-top:12px}
   input{flex:1;background:#ffffff;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:9px 12px;font-size:13px}
   #f-key{max-width:220px}
-  .ev{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .ev{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
   .ev:last-child{border-bottom:0}
   .dot{width:9px;height:9px;border-radius:50%;flex:none}
   .dot.critical{background:#e5484d}.dot.warn{background:#f5a524}.dot.info{background:#3e63dd}
@@ -50,13 +72,11 @@
   .pill.active{color:#b45309}.pill.ack{color:#1a7f37}.pill.resolved{color:var(--mut)}
   .pill .esc{color:#c0353a;font-weight:700}
   .empty{color:var(--mut);text-align:center;padding:24px}
-  .summary{display:flex;flex-wrap:wrap;gap:4px 18px;color:var(--mut);font-size:12px;margin:-6px 0 16px}
-  .summary b{color:var(--txt);font-weight:600}
-  .trend{display:flex;align-items:flex-end;gap:6px;height:110px;padding-top:18px}
-  .tb{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:4px;cursor:default}
-  .tb-v{font-size:10px;color:var(--mut);white-space:nowrap}
-  .tb-bar{width:100%;max-width:36px;background:#f5a524;border-radius:4px 4px 0 0}
-  .tb-lbl{font-size:11px;color:var(--mut);white-space:nowrap}
+  .trend{display:flex;align-items:flex-end;gap:5px;height:72px;padding-top:14px}
+  .tb{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:3px;cursor:default}
+  .tb-v{font-size:9px;color:var(--mut);white-space:nowrap}
+  .tb-bar{width:100%;max-width:30px;background:#f5a524;border-radius:4px 4px 0 0}
+  .tb-lbl{font-size:9px;color:var(--mut);white-space:nowrap}
   .trend-note{color:var(--mut);font-size:12px;margin-top:8px}
   .foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
         color:var(--mut);font-size:12px;padding:8px 0 0}
@@ -69,15 +89,15 @@
   .ch-edit .row{margin-top:8px}
   .ch-edit .row:first-child{margin-top:0}
   .ch-edit input{font-size:13px}
-  @media (max-width:640px){
+  @media (max-width:900px){
     .wrap{padding:18px 14px calc(40px + env(safe-area-inset-bottom))}
-    h1{font-size:18px}
+    .grid{grid-template-columns:minmax(0,1fr);gap:0}
     .tag{margin-bottom:16px;line-height:1.6}
-    .stats{gap:10px;margin-bottom:16px}
-    .stat{padding:10px 12px}
-    .stat b{font-size:20px}
-    .stat span{font-size:11px}
     .panel{padding:14px;margin-bottom:14px;border-radius:10px}
+    .tb:nth-child(even) .tb-lbl{visibility:hidden}
+  }
+  @media (max-width:640px){
+    h1{font-size:18px}
     button{padding:11px 18px}
     button.ghost{padding:8px 14px}
     .field{flex-direction:column;gap:8px}
@@ -88,10 +108,7 @@
     .ev .body{flex:1 1 calc(100% - 24px);overflow-wrap:anywhere}
     .ev .m{white-space:normal}
     .ev .pill{margin-left:19px}
-    .trend{gap:3px;height:96px}
-    .tb-v{font-size:9px}
-    .tb-lbl{font-size:9px}
-    .tb:nth-child(even) .tb-lbl{visibility:hidden}
+    .trend{gap:3px}
   }
 </style>
 </head>
@@ -103,86 +120,96 @@
   </div>
   <div class="tag"><span id="ws-state">连接中…</span> · <span id="who"></span><span id="dl-wrap" style="display:none"> · <a href="/download" id="dl" style="color:var(--mut);font-weight:600">下载 Android 客户端</a></span> · <a href="/auth/logout" style="color:var(--mut)">退出登录</a></div>
 
-  <div class="panel">
-    <h2>发送通知</h2>
-    <div class="row">
-      <button class="critical" onclick="send('critical')">Critical</button>
-      <button class="warn" onclick="send('warn')">Warn</button>
-      <button class="info" onclick="send('info')">Info</button>
-    </div>
-    <div class="field">
-      <input id="f-title" placeholder="标题（留空用默认）">
-      <input id="f-key" placeholder="key（留空自动生成）">
-    </div>
-  </div>
+  <div class="grid">
+    <div class="col">
+      <div class="panel">
+        <h2>概览 <span class="pill">近 14 天</span></h2>
+        <div class="ov">
+          <span><b id="s-badge">0</b>角标</span>
+          <span><b id="s-critical">0</b>未确认 Critical</span>
+          <span id="summary"></span>
+        </div>
+        <div id="trend" class="trend"></div>
+        <div class="trend-note">按故障发生日统计自动恢复事件的总时长 · 悬停查看明细</div>
+      </div>
 
-  <div class="stats">
-    <div class="stat"><b id="s-badge">0</b><span>角标（未确认 Critical + 未读 Warn）</span></div>
-    <div class="stat"><b id="s-critical">0</b><span>未确认 Critical</span></div>
-  </div>
-  <div id="summary" class="summary">统计加载中…</div>
+      <div class="panel">
+        <h2>事件流 <span id="ev-count" class="pill">0</span></h2>
+        <div id="events"><div class="empty">暂无活跃事件</div></div>
+        <details class="more" id="ended-wrap" style="display:none">
+          <summary>最近已结束（<span id="ended-count">0</span>）</summary>
+          <div id="ended-events"></div>
+        </details>
+      </div>
+    </div>
 
-  <div class="panel">
-    <h2>故障时长趋势 <span class="pill">近 14 天</span></h2>
-    <div id="trend" class="trend"></div>
-    <div class="trend-note">按故障发生日统计自动恢复事件的总时长 · 悬停查看明细</div>
-  </div>
+    <div class="col">
+      <div class="panel">
+        <h2>发送通知 <span class="pill">测试</span></h2>
+        <div class="row">
+          <button class="critical" onclick="send('critical')">Critical</button>
+          <button class="warn" onclick="send('warn')">Warn</button>
+          <button class="info" onclick="send('info')">Info</button>
+        </div>
+        <div class="field">
+          <input id="f-title" placeholder="标题（留空用默认）">
+          <input id="f-key" placeholder="key（留空自动生成）">
+        </div>
+      </div>
 
-  <div class="panel">
-    <h2>事件流 <span id="ev-count" class="pill">0</span></h2>
-    <div id="events"><div class="empty">暂无活跃事件</div></div>
-    <div id="ended-wrap" style="display:none">
-      <h2 style="margin-top:18px">最近已结束</h2>
-      <div id="ended-events"></div>
-    </div>
-  </div>
-  <div class="panel">
-    <h2>消息通道 <span id="ch-count" class="pill">0</span></h2>
-    <div class="ch-note">未订阅通道的消息不提醒，只在 App 的「草稿」段静默显示；订阅、显示名与策略按账号同步到所有设备。</div>
-    <div id="ch-list"><div class="empty">加载中…</div></div>
-    <div class="row" style="margin-top:10px">
-      <input id="ch-new" placeholder="通道 ID（如 work）" maxlength="32" style="min-width:140px" onkeydown="if(event.key==='Enter')addChannel()">
-      <button class="ghost" onclick="addChannel()">添加订阅</button>
-    </div>
-    <div id="ch-err" class="ch-err"></div>
-  </div>
+      <div class="panel">
+        <h2>消息通道 <span id="ch-count" class="pill">0</span></h2>
+        <div class="ch-note">未订阅通道的消息不提醒，只在 App 的「草稿」段静默显示；订阅、显示名与策略按账号同步到所有设备。</div>
+        <div id="ch-list"><div class="empty">加载中…</div></div>
+        <div class="row" style="margin-top:10px">
+          <input id="ch-new" placeholder="通道 ID（如 work）" maxlength="32" style="min-width:120px" onkeydown="if(event.key==='Enter')addChannel()">
+          <button class="ghost" onclick="addChannel()">添加订阅</button>
+        </div>
+        <div id="ch-err" class="ch-err"></div>
+      </div>
 
-<div class="panel">
-    <h2>我的推送令牌</h2>
-    <div id="pt-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
-    <div id="pt-list"></div>
-    <div class="row" style="margin-top:10px">
-      <input id="pt-new-name" placeholder="令牌名称（如 work）" maxlength="40" style="min-width:140px">
-      <button class="ghost" onclick="genPushToken()">生成新令牌</button>
-      <button class="ghost" id="pt-copy" style="display:none" onclick="copyPushToken()">复制令牌</button>
-    </div>
-    <div class="field" id="pt-box" style="display:none">
-      <input id="pt-value" readonly onclick="this.select()">
-    </div>
-    <div class="field" id="pt-curl-box" style="display:none">
-      <input id="pt-curl" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
-    </div>
-  </div>
+      <details class="panel" id="pt-panel">
+        <summary>我的推送令牌 <span class="pill" id="pt-count">0</span></summary>
+        <div class="dbody">
+          <div id="pt-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
+          <div id="pt-list"></div>
+          <div class="row" style="margin-top:10px">
+            <input id="pt-new-name" placeholder="令牌名称（如 work）" maxlength="40" style="min-width:110px">
+            <button class="ghost" onclick="genPushToken()">生成新令牌</button>
+            <button class="ghost" id="pt-copy" style="display:none" onclick="copyPushToken()">复制令牌</button>
+          </div>
+          <div class="field" id="pt-box" style="display:none">
+            <input id="pt-value" readonly onclick="this.select()">
+          </div>
+          <div class="field" id="pt-curl-box" style="display:none">
+            <input id="pt-curl" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
+          </div>
+        </div>
+      </details>
 
-  <div class="panel">
-    <h2>Agent 令牌（MCP）</h2>
-    <div id="ag-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
-    <div id="ag-list"></div>
-    <div class="row" style="margin-top:10px;align-items:center">
-      <input id="ag-new-name" placeholder="令牌名称（如 workbuddy）" maxlength="40" style="min-width:130px">
-      <label class="ag-chk"><input type="checkbox" id="ag-s-write" checked> 发消息</label>
-      <label class="ag-chk"><input type="checkbox" id="ag-s-read" checked> 查消息</label>
-      <label class="ag-chk"><input type="checkbox" id="ag-s-ack"> 确认</label>
-      <button class="ghost" onclick="genAgentToken()">生成 Agent 令牌</button>
-    </div>
-    <div class="field" id="ag-box" style="display:none">
-      <input id="ag-value" readonly onclick="this.select()">
-    </div>
-    <div class="field" id="ag-mcp-box" style="display:none">
-      <input id="ag-mcp" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
-    </div>
-    <div id="ag-hint" style="color:var(--mut);font-size:12px;margin-top:8px;display:none">
-      MCP 端点：<code id="ag-url"></code> · Header：<code>Authorization: Bearer &lt;令牌&gt;</code>；HTTP API（/api/notify 等）仍用上面的推送令牌。
+      <details class="panel" id="ag-panel">
+        <summary>Agent 令牌（MCP） <span class="pill" id="ag-count">0</span></summary>
+        <div class="dbody">
+          <div id="ag-state" style="color:var(--mut);font-size:12px;margin-bottom:8px">读取中…</div>
+          <div id="ag-list"></div>
+          <div class="row" style="margin-top:10px;align-items:center">
+            <input id="ag-new-name" placeholder="令牌名称（如 workbuddy）" maxlength="40" style="min-width:110px">
+            <label class="ag-chk"><input type="checkbox" id="ag-s-write" checked> 发消息</label>
+            <label class="ag-chk"><input type="checkbox" id="ag-s-read" checked> 查消息</label>
+            <label class="ag-chk"><input type="checkbox" id="ag-s-ack"> 确认</label>
+            <button class="ghost" onclick="genAgentToken()">生成 Agent 令牌</button>
+          </div>
+          <div class="field" id="ag-box" style="display:none">
+            <input id="ag-value" readonly onclick="this.select()">
+          </div>
+          <div class="field" id="ag-mcp-box" style="display:none">
+            <input id="ag-mcp" readonly onclick="this.select()" style="font-family:ui-monospace,Menlo,monospace;font-size:12px">
+          </div>
+          <div id="ag-hint" style="color:var(--mut);font-size:12px;margin-top:8px;display:none">
+            MCP 端点：<code id="ag-url"></code> · Header：<code>Authorization: Bearer &lt;令牌&gt;</code>；HTTP API（/api/notify 等）仍用上面的推送令牌。
+          </div>
+        </div>
+      </details>
     </div>
   </div>
 
@@ -230,7 +257,7 @@ function renderSummary(){
   }
   const avg = timed ? fmtDur(0, Math.round(totalSec/timed)*1000) : '—';
   const rate = ended.length ? Math.round(auto.length*100/ended.length)+'%' : '—';
-  $('summary').innerHTML = `累计告警 <b>${all.length}</b> · 平均故障时长（自动恢复） <b>${avg}</b> · 自动恢复率 <b>${rate}</b>`;
+  $('summary').innerHTML = `<span>累计告警 <b>${all.length}</b></span><span>平均故障时长 <b>${avg}</b></span><span>自动恢复率 <b>${rate}</b></span>`;
 }
 function renderTrend(){
   const p = n => String(n).padStart(2,'0');
@@ -252,32 +279,55 @@ function renderTrend(){
   }
   const max = Math.max(...days.map(d => d.sec), 0);
   $('trend').innerHTML = days.map(d => {
-    const h = d.count ? Math.max(4, max ? Math.round(d.sec / max * 78) : 4) : 2;
+    const h = d.count ? Math.max(4, max ? Math.round(d.sec / max * 44) : 4) : 2;
     const val = d.count ? (d.sec < 60 ? `${Math.round(d.sec)}s` : `${(d.sec/60).toFixed(1)}m`) : '';
     const tip = d.count ? `${d.label} · 故障 ${d.count} 次 · 总 ${fmtDur(0, Math.round(d.sec)*1000)} · 平均 ${fmtDur(0, Math.round(d.sec/d.count)*1000)}` : `${d.label} · 无自动恢复故障`;
     const style = d.count ? `height:${h}px` : 'height:2px;background:var(--line)';
     return `<div class="tb" title="${tip}"><div class="tb-v">${val}</div><div class="tb-bar" style="${style}"></div><div class="tb-lbl">${d.label}</div></div>`;
   }).join('');
 }
+function chLabel(ch){
+  const c = chData.find(x => x.channel === ch);
+  if (c && c.label) return c.label;
+  for (const e of [...events.values(), ...endedEvents.values()]) {
+    if ((e.channel || 'default') === ch && e.channel_label) return e.channel_label;
+  }
+  return ch;
+}
+function groupByChannel(list){
+  const m = new Map();
+  list.forEach(e => {
+    const ch = e.channel || 'default';
+    if (!m.has(ch)) m.set(ch, []);
+    m.get(ch).push(e);
+  });
+  return [...m.entries()].map(([ch, items]) => ({ch, items}))
+    .sort((a,b) => (b.items[0].created_at || '').localeCompare(a.items[0].created_at || ''));
+}
+function grpHead(g){
+  const label = chLabel(g.ch);
+  return `<div class="ev-gh"><b>${esc(label)}</b>${label !== g.ch ? `<span class="gch">${esc(g.ch)}</span>` : ''}<span class="gcnt">${g.items.length} 条</span></div>`;
+}
 function render(){
   renderSummary();
   renderTrend();
   const list = [...events.values()].sort((a,b)=>b.created_at.localeCompare(a.created_at));
   $('ev-count').textContent = list.length;
-  $('events').innerHTML = list.length ? list.map(e=>{
+  $('events').innerHTML = list.length ? groupByChannel(list).map(g => `<div class="ev-grp">${grpHead(g)}${g.items.map(e=>{
     const pill = `<span class="pill ${e.state}">${e.state}${e.escalate?' <span class="esc">↑'+e.escalate+'</span>':''}</span>`;
     const act = `<button class="ghost" onclick="act('ack','${e.source}','${e.key}')">确认</button>
          <button class="ghost" onclick="act('resolved','${e.source}','${e.key}')">恢复</button>`;
     return `<div class="ev">
       <span class="dot ${e.severity}"></span>
-      <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${esc(e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#1a7f37">应答说明：${esc(e.ack_note)}</div>`:''}</div>
+      <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${esc(e.summary || e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#1a7f37">应答说明：${esc(e.ack_note)}</div>`:''}</div>
       ${pill}${act}</div>`;
-  }).join('') : '<div class="empty">暂无活跃事件</div>';
+  }).join('')}</div>`).join('') : '<div class="empty">暂无活跃事件</div>';
 
   const hist = [...endedEvents.values()]
     .sort((a,b)=>(b.updated_at||'').localeCompare(a.updated_at||'')).slice(0,10);
+  $('ended-count').textContent = hist.length;
   $('ended-wrap').style.display = hist.length ? '' : 'none';
-  $('ended-events').innerHTML = hist.map(e=>{
+  $('ended-events').innerHTML = groupByChannel(hist).map(g => `<div class="ev-grp">${grpHead(g)}${g.items.map(e=>{
     const end = e.state==='ack' ? (e.acked_at || e.updated_at) : e.updated_at;
     const s = fmtIso(e.created_at), en = fmtIso(end);
     const dur = (s && en) ? fmtDur(new Date(e.created_at), new Date(end)) : '';
@@ -285,9 +335,9 @@ function render(){
                  (dur ? ` · 持续 ${dur}` : '');
     return `<div class="ev" style="opacity:.72">
       <span class="dot ${e.severity}"></span>
-      <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${line}</div><div class="m">${esc(e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#1a7f37">应答说明：${esc(e.ack_note)}</div>`:''}</div>
+      <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${line}</div><div class="m">${esc(e.summary || e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#1a7f37">应答说明：${esc(e.ack_note)}</div>`:''}</div>
       <span class="pill ${e.state}">${e.state}</span></div>`;
-  }).join('');
+  }).join('')}</div>`).join('');
 }
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function upsert(e){
@@ -326,6 +376,7 @@ async function loadChannels(){
     chData.unshift({channel:'default', label:'default', message_count:0, active_count:0, last_at:'', subscribed:true});
   }
   renderChannels();
+  render();
 }
 function renderChannels(){
   $('ch-count').textContent = chData.length;
@@ -342,13 +393,14 @@ function renderChannels(){
     if (sub && prefs.bypassQuiet) info.push('穿透静默');
     return `<div class="pt-item" style="display:block">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
-        <div class="pt-main"><b${sub?'':' style="font-weight:500;color:var(--mut)"'}>${esc(label)}</b><span>${esc(info.join(' · '))}</span></div>
+        <div class="pt-main"><b${sub?'':' style="font-weight:500;color:var(--mut)"'}>${esc(label)}</b></div>
         <div class="pt-acts">
           <button class="ghost${sub?' on':''}" onclick="toggleChannel('${ch}')" title="点击切换订阅">${sub?'已订阅':'未订阅'}</button>
           <button class="ghost" onclick="editChannel('${ch}')">设置</button>
           ${ch!=='default' && rec ? `<button class="ghost" onclick="removeChannel('${ch}')">删除</button>` : ''}
         </div>
       </div>
+      <div class="ch-info">${esc(info.join(' · '))}</div>
       ${chEdit===ch ? editBox(ch, label, prefs) : ''}
     </div>`;
   }).join('');
@@ -428,6 +480,7 @@ async function loadPush(){
   const r = await api('/api/push-token');
   if (!r || r.error || r.detail) { $('pt-state').textContent = '当前账号不支持推送令牌'; return; }
   const items = r.items || [];
+  $('pt-count').textContent = items.length;
   $('pt-state').textContent = items.length
     ? `共 ${items.length} 个令牌，明文只在生成/重置时显示一次，忘记可重置指定令牌。`
     : '还没有推送令牌。填写名称后生成，可在脚本/服务里用它推送属于你自己的事件。';
@@ -479,6 +532,7 @@ async function loadAgents(){
   const r = await api('/api/agent-tokens');
   if (!r || r.error || r.detail) { $('ag-state').textContent = '当前账号不支持 Agent 令牌'; return; }
   const items = r.items || [];
+  $('ag-count').textContent = items.length;
   $('ag-state').textContent = items.length
     ? `共 ${items.length} 个 Agent 令牌，明文只在生成时显示一次；通过 ${location.origin}/mcp 以 Bearer 令牌接入。`
     : `还没有 Agent 令牌。生成后交给 Agent / MCP 客户端（端点 ${location.origin}/mcp），只能按授权发消息/查询/确认，不能改订阅或删除事件。`;
