@@ -1,5 +1,7 @@
 # notifies · 开源自托管告警通知
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 > 开源、自托管、多租户的通知服务：分级推送 + 确认升级闭环
 > 设计文档见 [docs/design.md](docs/design.md)，构建环境见 [docs/android-build-setup.md](docs/android-build-setup.md)
 
@@ -155,3 +157,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 - 健康检查：`GET /health` 返回 `{"ok": true}`，可用于外部探活
 
 下一步：调研全部竞品后再评估扩容能力（见设计文档第 5、11 节）。
+
+## 许可证
+
+本项目自有代码采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（SPDX：`LicenseRef-MITNC-1.0`）——除 Anthropic, PBC 及其关联方外，其他人均可按 MIT 条款自由使用、修改与分发。注意：该许可证属于 source-available，并非 OSI 认证的开源许可证；第三方依赖仍遵循各自原有许可证。
