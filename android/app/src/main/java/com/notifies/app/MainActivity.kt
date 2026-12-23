@@ -741,7 +741,7 @@ class MainActivity : Activity() {
     }
 
     /** 保存通道订阅/策略到本地与服务端，并即时重算通知、角标与界面。 */
-    private fun saveChannel(ch: String, subscribed: Boolean, prefs: JSONObject, label: String = "") {
+    private fun saveChannel(ch: String, subscribed: Boolean, prefs: JSONObject, label: String? = null) {
         NotifyService.saveSubscription(this, ch, subscribed, prefs, label)
         NotifyService.instance?.refreshQuiet()
         renderPending()
@@ -825,7 +825,7 @@ class MainActivity : Activity() {
         for (ch in keys) {
             val obj = cache.optJSONObject(ch)
             val sub = subs.optJSONObject(ch)
-            val label = obj?.optString("label").orEmpty().ifBlank { sub?.optString("label").orEmpty() }.ifBlank { ch }
+            val label = sub?.optString("label").orEmpty().ifBlank { obj?.optString("label").orEmpty() }.ifBlank { ch }
             val subscribed = Store.isSubscribed(this, ch)
             val prefs = sub?.optJSONObject("prefs") ?: JSONObject()
             val left = LinearLayout(this).apply {
@@ -854,7 +854,7 @@ class MainActivity : Activity() {
                 layoutParams = LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     leftMargin = dp(8)
                 }
-                setOnClickListener { saveChannel(ch, !Store.isSubscribed(this@MainActivity, ch), prefs, label) }
+                setOnClickListener { saveChannel(ch, !Store.isSubscribed(this@MainActivity, ch), prefs, label.takeIf { it != ch }) }
             }
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -876,8 +876,17 @@ class MainActivity : Activity() {
         })
     }
 
-    /** 单通道策略设置：是否接收通知、是否在静默时段仍提醒。 */
+    /** 单通道策略设置：显示名称、是否接收通知、是否在静默时段仍提醒。 */
     private fun showChannelPrefs(channel: String, label: String, subscribed: Boolean, prefs: JSONObject) {
+        val nameIn = EditText(this).apply {
+            hint = "显示名称（留空则用通道 ID）"
+            textSize = 14f
+            setTextColor(cTitle)
+            setHintTextColor(cMuted)
+            isSingleLine = true
+            if (label != channel) setText(label)
+            setPadding(0, dp(8), 0, 0)
+        }
         val notifyCb = CheckBox(this).apply {
             text = "接收通知（响铃 / 通知栏）"; textSize = 14f; setTextColor(cTitle)
             isChecked = prefs.optBoolean("notify", true)
@@ -894,6 +903,7 @@ class MainActivity : Activity() {
                 text = "通道：$channel" + if (subscribed) "" else "（未订阅，通知不生效）"
                 textSize = 12f; setTextColor(cMuted); setPadding(0, dp(8), 0, 0)
             })
+            addView(nameIn)
             addView(notifyCb); addView(bypassCb)
         }
         AlertDialog.Builder(this)
@@ -905,7 +915,8 @@ class MainActivity : Activity() {
                     put("notify", notifyCb.isChecked)
                     put("bypassQuiet", bypassCb.isChecked)
                 }
-                saveChannel(channel, Store.isSubscribed(this, channel), p)
+                val newLabel = nameIn.text.toString().trim().take(24).let { if (it == channel) "" else it }
+                saveChannel(channel, Store.isSubscribed(this, channel), p, newLabel)
             }
             .show()
     }

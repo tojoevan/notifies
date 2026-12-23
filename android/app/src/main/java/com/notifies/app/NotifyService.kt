@@ -48,7 +48,7 @@ class NotifyService : Service() {
         }
 
         /** 更新单个通道订阅/策略：先写本地，再异步同步到服务端（账号级，多端共享）。 */
-        fun saveSubscription(ctx: Context, channel: String, subscribed: Boolean, prefs: JSONObject, label: String = "") {
+        fun saveSubscription(ctx: Context, channel: String, subscribed: Boolean, prefs: JSONObject, label: String? = null) {
             Store.putSubscription(ctx, channel, subscribed, prefs, label)
             val server = Store.server(ctx).trimEnd('/')
             val token = Store.token(ctx)
@@ -56,7 +56,7 @@ class NotifyService : Service() {
             val body = JSONObject().apply {
                 put("subscribed", subscribed)
                 put("prefs", JSONObject(prefs.toString()))
-                if (label.isNotBlank()) put("label", label)
+                if (label != null) put("label", label)
             }.toString()
             Thread {
                 try {
