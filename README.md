@@ -1,8 +1,8 @@
-# notifies · 开源自托管告警通知
+# notifies · 源码开放 / 自托管告警通知
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
 
-> 开源、自托管、多租户的通知服务：分级推送 + 确认升级闭环
+> 源码开放、自托管、多租户的通知服务：分级推送 + 确认升级闭环
 > 设计文档见 [docs/design.md](docs/design.md)，构建环境见 [docs/android-build-setup.md](docs/android-build-setup.md)
 
 核心能力：**多租户隔离 + WebSocket 实时推送与断线补拉 + 未确认 Critical 阶梯升级 + Android 原生通知与小部件**。
