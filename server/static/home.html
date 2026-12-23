@@ -24,8 +24,8 @@
   .beta{font-style:normal;font-size:11px;line-height:17px;padding:0 7px;border-radius:999px;
         background:var(--primary-soft);color:var(--primary);font-weight:600}
   .nav{display:flex;align-items:center;gap:18px}
-  .nav a{color:var(--mut);text-decoration:none;font-size:13px}
-  .nav a:hover{color:var(--txt)}
+  .nav a:not(.btn){color:var(--mut);text-decoration:none;font-size:13px}
+  .nav a:not(.btn):hover{color:var(--txt)}
   .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;
        border:0;border-radius:9px;padding:11px 20px;font-size:14px;font-weight:600;
        color:#fff;background:var(--primary);text-decoration:none;transition:transform .16s ease,opacity .16s ease}
