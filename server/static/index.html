@@ -59,9 +59,8 @@
   .critical{background:#e5484d}.warn{background:#f5a524}.info{background:#3e63dd}
   button.ghost{background:#eef0f4;color:var(--txt);font-weight:500;padding:6px 12px}
   button:disabled{opacity:.4;cursor:not-allowed}
-  .field{display:flex;gap:8px;margin-top:12px}
-  input{flex:1;background:#ffffff;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:9px 12px;font-size:13px}
-  #f-key{max-width:220px}
+  .field{display:flex;flex-direction:column;gap:8px;margin-top:12px}
+  input{flex:1;min-width:0;background:#ffffff;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:9px 12px;font-size:13px}
   .ev{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
   .ev:last-child{border-bottom:0}
   .dot{width:9px;height:9px;border-radius:50%;flex:none}
@@ -72,7 +71,7 @@
   .pill.active{color:#b45309}.pill.ack{color:#1a7f37}.pill.resolved{color:var(--mut)}
   .pill .esc{color:#c0353a;font-weight:700}
   .empty{color:var(--mut);text-align:center;padding:24px}
-  .trend{display:flex;align-items:flex-end;gap:5px;height:72px;padding-top:14px}
+  .trend{display:flex;align-items:flex-end;gap:5px;height:72px;padding-top:14px;overflow:hidden}
   .tb{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:3px;cursor:default}
   .tb-v{font-size:9px;color:var(--mut);white-space:nowrap}
   .tb-bar{width:100%;max-width:30px;background:#f5a524;border-radius:4px 4px 0 0}
@@ -102,7 +101,6 @@
     button.ghost{padding:8px 14px}
     .field{flex-direction:column;gap:8px}
     .field input{flex:none;width:100%;font-size:16px}
-    #f-key{max-width:none}
     .ev{flex-wrap:wrap;align-items:flex-start;gap:8px 10px}
     .ev .dot{margin-top:6px}
     .ev .body{flex:1 1 calc(100% - 24px);overflow-wrap:anywhere}
