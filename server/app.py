@@ -1190,6 +1190,11 @@ async def favicon_svg():
     return FileResponse(os.path.join(STATIC_DIR, "favicon.svg"), media_type="image/svg+xml")
 
 
+@app.get("/license-mitnc.svg", include_in_schema=False)
+async def license_badge():
+    return FileResponse(os.path.join(STATIC_DIR, "license-mitnc.svg"), media_type="image/svg+xml")
+
+
 @app.get("/apple-touch-icon.png", include_in_schema=False)
 async def apple_touch_icon():
     return FileResponse(os.path.join(STATIC_DIR, "apple-touch-icon.png"), media_type="image/png")
