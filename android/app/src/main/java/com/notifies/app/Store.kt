@@ -290,6 +290,13 @@ object Store {
         sp.edit().putString(K_COLLAPSED, arr.toString()).apply()
     }
 
+    /** 一次性清空旧折叠状态，使新默认（仅最新有消息的通道展开）生效。 */
+    fun resetCollapsedOnce(ctx: Context) {
+        val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+        if (sp.getBoolean("collapsed_reset_v2", false)) return
+        sp.edit().remove(K_COLLAPSED).putBoolean("collapsed_reset_v2", true).apply()
+    }
+
     fun channelCache(ctx: Context): org.json.JSONObject {
         val raw = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_CHANNELS, "{}") ?: "{}"
         return try { org.json.JSONObject(raw) } catch (_: Exception) { org.json.JSONObject() }

@@ -28,7 +28,6 @@ import android.widget.NumberPicker
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import android.webkit.WebView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import org.json.JSONArray
 import org.json.JSONObject
@@ -408,18 +407,35 @@ class MainActivity : Activity() {
         pageAbout.addView(sectionTitle("版本"))
         pageAbout.addView(card().apply { addView(updateView); addView(refresh); addView(download) })
         pageAbout.addView(sectionTitle("许可证"))
-        val svg = assets.open("license-mitnc.svg").bufferedReader().use { it.readText() }
+        fun badgePart(text: String, color: Int, left: Boolean) = TextView(this@MainActivity).apply {
+            this.text = text
+            textSize = 10f
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            setPadding(dp(6), 0, dp(6), 0)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            background = GradientDrawable().apply {
+                setColor(color)
+                val r = dp(3).toFloat()
+                cornerRadii = if (left) floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
+                              else floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
+            }
+        }
+        val badge = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(20))
+            addView(badgePart("License", 0xFF555555.toInt(), left = true))
+            addView(badgePart("MITNC-1.0", 0xFFDD4343.toInt(), left = false))
+        }
+        val openLicense = View.OnClickListener {
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://github.com/the-shop/mitnc/blob/main/LICENSE")))
+            } catch (_: Exception) {}
+        }
         pageAbout.addView(card().apply {
-            addView(WebView(this@MainActivity).apply {
-                setBackgroundColor(0)
-                isClickable = false
-                isFocusable = false
-                settings.blockNetworkLoads = true
-                loadDataWithBaseURL(null,
-                    "<html><body style='margin:0;background:transparent'>$svg</body></html>",
-                    "text/html", "utf-8", null)
-                layoutParams = LinearLayout.LayoutParams(dp(120), dp(20))
-            })
+            addView(badge)
             addView(TextView(this@MainActivity).apply {
                 text = "源码开放 / 自托管 · MITNC-1.0（MIT + NO CLAUDE，非 OSI 认证开源许可证）"
                 textSize = 12f
@@ -431,13 +447,9 @@ class MainActivity : Activity() {
                 textSize = 12f
                 setTextColor(cAccent)
                 setPadding(0, dp(8), 0, 0)
+                setOnClickListener(openLicense)
             })
-            setOnClickListener {
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW,
-                        android.net.Uri.parse("https://github.com/the-shop/mitnc/blob/main/LICENSE")))
-                } catch (_: Exception) {}
-            }
+            setOnClickListener(openLicense)
         })
         pageAbout.addView(hint)
 
@@ -1038,6 +1050,7 @@ class MainActivity : Activity() {
     /** 首页消息：按已订阅通道分段（可折叠），未订阅通道汇总到底部「草稿」段；段内待确认在前、已结束在后，每批 6 条上滑续加载。 */
     private fun renderPending() {
         updateTabBadge()
+        Store.resetCollapsedOnce(this)
         pendingBox.removeAllViews()
         val q = searchInput.text.toString().trim().lowercase()
         val activeArr = try { JSONArray(Store.events(this)) } catch (_: Exception) { JSONArray() }
@@ -1078,8 +1091,11 @@ class MainActivity : Activity() {
         val ck = cache.keys()
         while (ck.hasNext()) channelOrder.add(ck.next())
         fun orderOf(ch: String): Int = channelOrder.indexOf(ch).let { if (it < 0) 999 else it }
+        fun latestAt(ch: String): String = byChannel[ch].orEmpty()
+            .maxOfOrNull { it.first.optString("updated_at").ifBlank { it.first.optString("created_at") } }.orEmpty()
         val subscribed = byChannel.keys.filter { Store.isSubscribed(this, it) }
-            .sortedWith(compareBy({ orderOf(it) }, { it }))
+            .sortedWith(compareByDescending<String> { latestAt(it) }.thenBy { orderOf(it) }.thenBy { it })
+        val latestCh = subscribed.firstOrNull()
         val draft = byChannel.keys.filter { !Store.isSubscribed(this, it) }
         val searching = q.isNotBlank()
         var budget = msgLimit
@@ -1154,7 +1170,7 @@ class MainActivity : Activity() {
         for (ch in subscribed) {
             val items = byChannel[ch] ?: continue
             addSection("ch:$ch", Store.channelLabel(this, ch), items,
-                draftMode = false, defaultCollapsed = false)
+                draftMode = false, defaultCollapsed = ch != latestCh)
         }
         if (draft.isNotEmpty()) {
             val draftItems = draft.flatMap { byChannel[it] ?: emptyList() }
