@@ -4,6 +4,7 @@
 
 > 源码开放、自托管、多租户的通知服务：分级推送 + 确认升级闭环
 > 设计文档见 [docs/design.md](docs/design.md)，构建环境见 [docs/android-build-setup.md](docs/android-build-setup.md)
+> 业务服务接入请看 **[docs/integration.md](docs/integration.md)**（令牌、消息模型、字段、恢复、限制与自检清单）
 
 核心能力：**多租户隔离 + WebSocket 实时推送与断线补拉 + 未确认 Critical 阶梯升级 + Android 原生通知与小部件**。
 
@@ -57,6 +58,8 @@ cd android
 5. 服务端冒烟测试（临时库，不碰生产数据）：`cd server && .venv/bin/python smoke_test.py`
 
 ## 接口
+
+> 业务服务接入请直接看 **[docs/integration.md](docs/integration.md)**：按场景给出消息模型选择、完整示例、常见错误与自检清单；本节保留完整接口参考。
 
 所有接口都需要认证（**Study3D ID** `https://auth.study3d.com` OIDC）。**数据按账号隔离**：事件归属到用户 `sub`，只能看到/确认/接收自己的事件，WS 也只推自己的。
 
