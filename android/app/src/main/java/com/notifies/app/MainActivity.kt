@@ -1524,9 +1524,23 @@ class MainActivity : Activity() {
                 setTextColor(cMuted)
                 visibility = View.GONE
                 setPadding(0, dp(8), 0, 0)
+                setTextIsSelectable(true)
             }
             Linkify.addLinks(rawView, Linkify.WEB_URLS)
-            box.addView(TextView(this).apply {
+            val copyBtn = TextView(this).apply {
+                text = "复制"
+                textSize = 12f
+                setTextColor(cAccent)
+                paint.isFakeBoldText = true
+                setPadding(dp(14), dp(12), 0, dp(4))
+                visibility = View.GONE
+                setOnClickListener {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText(foldLabel, raw))
+                    Toast.makeText(this@MainActivity, "已复制$foldLabel", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val foldBtn = TextView(this).apply {
                 text = "$foldLabel ▾"
                 textSize = 12f
                 setTextColor(cMuted)
@@ -1534,8 +1548,15 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     val open = rawView.visibility == View.VISIBLE
                     rawView.visibility = if (open) View.GONE else View.VISIBLE
+                    copyBtn.visibility = rawView.visibility
                     text = if (open) "$foldLabel ▾" else "$foldLabel ▴"
                 }
+            }
+            box.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                addView(foldBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+                addView(copyBtn)
             })
             box.addView(rawView)
         }
