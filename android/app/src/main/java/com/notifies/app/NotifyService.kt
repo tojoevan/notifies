@@ -68,19 +68,25 @@ class NotifyService : Service() {
             }.start()
         }
 
-        /** 删除单个通道订阅：先清本地，再异步同步删除服务端配置（不影响已有消息）。 */
-        fun deleteSubscription(ctx: Context, channel: String) {
-            Store.removeSubscription(ctx, channel)
+        /** 删除单个通道订阅：先删服务端，成功后再清本地，避免失败后被 syncMeta 覆盖复活。 */
+        fun deleteSubscription(ctx: Context, channel: String, onDone: (Boolean) -> Unit) {
             val server = Store.server(ctx).trimEnd('/')
             val token = Store.token(ctx)
-            if (server.isBlank() || token.isBlank()) return
+            if (server.isBlank() || token.isBlank()) { onDone(false); return }
             Thread {
-                try {
+                val ok = try {
                     val req = Request.Builder().url("$server/api/subscriptions/$channel")
                         .header("Authorization", "Bearer $token")
                         .delete().build()
-                    OkHttpClient().newCall(req).execute().close()
-                } catch (e: Exception) { Log.w(TAG, "deleteSubscription failed: ${e.message}") }
+                    OkHttpClient().newCall(req).execute().use { it.isSuccessful }
+                } catch (e: Exception) {
+                    Log.w(TAG, "deleteSubscription failed: ${e.message}")
+                    false
+                }
+                Handler(Looper.getMainLooper()).post {
+                    if (ok) Store.removeSubscription(ctx, channel)
+                    onDone(ok)
+                }
             }.start()
         }
     }

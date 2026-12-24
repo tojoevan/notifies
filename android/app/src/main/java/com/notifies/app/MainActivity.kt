@@ -950,11 +950,16 @@ class MainActivity : Activity() {
                         .setMessage("仅删除该通道的订阅、显示名称与提醒策略，已有消息不受影响；后续消息仍会静默进入「草稿」段。")
                         .setNegativeButton("取消", null)
                         .setPositiveButton("删除") { _, _ ->
-                            NotifyService.deleteSubscription(this@MainActivity, channel)
                             dlg.dismiss()
-                            renderPending()
-                            renderChannels()
-                            Toast.makeText(this@MainActivity, "已删除通道「$label」", Toast.LENGTH_SHORT).show()
+                            NotifyService.deleteSubscription(this@MainActivity, channel) { ok ->
+                                if (ok) {
+                                    renderPending()
+                                    renderChannels()
+                                    Toast.makeText(this@MainActivity, "已删除通道「$label」", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(this@MainActivity, "删除失败，请检查网络或登录状态", Toast.LENGTH_SHORT).show()
+                                }
+                            }
                         }
                         .show()
                 }

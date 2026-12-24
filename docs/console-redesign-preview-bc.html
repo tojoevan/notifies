@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>notifies · 控制台方案 B / C 预览</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#ffffff;--line:#e3e6eb;--txt:#1f2329;--mut:#6b7280;--accent:#3e63dd}
+  html{-webkit-text-size-adjust:100%}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+  .pv-bar{background:#eaf0ff;color:var(--accent);font-size:12px;padding:8px 20px;text-align:center}
+  .pv-bar span{color:var(--mut);margin-left:8px}
+  .sw{display:flex;justify-content:center;gap:8px;padding:14px 16px 0;flex-wrap:wrap}
+  .sw button{cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--mut);border-radius:999px;padding:6px 14px;font-size:12px;font-weight:600}
+  .sw button.on{background:var(--txt);color:#fff;border-color:var(--txt)}
+  .wrap{max-width:860px;margin:0 auto;padding:18px 20px 40px}
+  .wrap.narrow{max-width:780px}
+  .head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:4px}
+  h1{font-size:20px;margin:0}
+  h1 small{color:var(--mut);font-weight:400;font-size:13px}
+  .beta{display:inline-block;font-style:normal;font-size:11px;line-height:17px;padding:0 7px;border-radius:999px;background:#eaf0ff;color:var(--accent);font-weight:600;margin-left:6px;vertical-align:1px}
+  .lic{flex:none;line-height:0}
+  .tag{color:var(--mut);font-size:12px;margin-bottom:16px}
+  .tag a{color:var(--mut);text-decoration:none}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+  .panel h2{font-size:14px;margin:0 0 10px;color:var(--mut);font-weight:600;display:flex;align-items:center;gap:8px}
+  .pill{font-size:11px;padding:2px 8px;border-radius:20px;background:#eef0f4;color:var(--mut);font-weight:400}
+  .pill.active{color:#b45309}.pill.ack{color:#1a7f37}.pill.resolved{color:var(--mut)}
+  .pill .esc{color:#c0353a;font-weight:700}
+  .ov{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:12px;color:var(--mut);margin-bottom:10px}
+  .ov b{color:var(--txt);font-size:16px;font-weight:600;margin-right:4px}
+  .ov span{white-space:nowrap}
+  .trend{display:flex;align-items:flex-end;gap:5px;height:64px;padding-top:12px}
+  .tb{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:3px}
+  .tb-v{font-size:9px;color:var(--mut);white-space:nowrap}
+  .tb-bar{width:100%;max-width:28px;background:#f5a524;border-radius:4px 4px 0 0}
+  .tb-lbl{font-size:9px;color:var(--mut);white-space:nowrap}
+  .ev{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+  .ev:last-child{border-bottom:0}
+  .dot{width:9px;height:9px;border-radius:50%;flex:none}
+  .dot.critical{background:#e5484d}.dot.warn{background:#f5a524}.dot.info{background:var(--accent)}
+  .ev .body{flex:1;min-width:0}.ev .t{font-weight:600}
+  .ev .m{color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  button{cursor:pointer;border:0;border-radius:8px;padding:10px 16px;font-size:13px;font-weight:600;color:#fff}
+  .critical-b{background:#e5484d}.warn-b{background:#f5a524}.info-b{background:var(--accent)}
+  button.ghost{background:#eef0f4;color:var(--txt);font-weight:500;padding:5px 10px;font-size:12px}
+  button.ghost.on{color:#1a7f37}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  input{flex:1;background:#fff;border:1px solid var(--line);border-radius:8px;color:var(--txt);padding:8px 11px;font-size:13px;min-width:0}
+  .field{display:flex;gap:8px;margin-top:10px}
+  .tabs{display:inline-flex;background:#eef0f4;border-radius:9px;padding:3px;gap:2px;margin:0 0 14px}
+  .tabs button{background:none;color:var(--mut);font-weight:600;font-size:13px;padding:6px 16px;border-radius:7px}
+  .tabs button.on{background:#fff;color:var(--txt);box-shadow:0 1px 2px rgba(0,0,0,.08)}
+  .tabs button i{font-style:normal;font-size:11px;color:var(--mut);margin-left:3px}
+  .ch{padding:8px 0;border-bottom:1px solid var(--line)}
+  .ch:last-child{border-bottom:0}
+  .ch-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .pt-main{min-width:0}
+  .pt-main b{display:block;font-weight:600}
+  .pt-main b.off{font-weight:500;color:var(--mut)}
+  .pt-main span{color:var(--mut);font-size:12px}
+  .pt-acts{display:flex;gap:5px;flex:none}
+  .ch-note{color:var(--mut);font-size:12px;margin:-4px 0 6px}
+  details.more{margin-top:10px;border-top:1px solid var(--line);padding-top:9px}
+  details.more>summary{list-style:none;cursor:pointer;color:var(--mut);font-size:12px;font-weight:600}
+  details.more>summary::-webkit-details-marker{display:none}
+  details.more>summary::before{content:"▸ "}
+  details.more[open]>summary::before{content:"▾ "}
+  details.panel{padding:0}
+  details.panel>summary{list-style:none;cursor:pointer;padding:13px 16px;display:flex;align-items:center;gap:8px;font-size:14px;color:var(--mut);font-weight:600}
+  details.panel>summary::-webkit-details-marker{display:none}
+  details.panel>summary::after{content:"展开";margin-left:auto;font-size:12px;font-weight:500}
+  details.panel[open]>summary::after{content:"收起"}
+  details.panel[open]>summary{border-bottom:1px solid var(--line)}
+  .dbody{padding:10px 16px 14px}
+  .foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--mut);font-size:12px;padding:6px 0 0}
+  .foot a{color:var(--mut);text-decoration:none}
+  .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px;align-items:start}
+  @media (max-width:760px){
+    .wrap{padding:16px 14px 36px}
+    .grid2{grid-template-columns:minmax(0,1fr)}
+    .tb:nth-child(even) .tb-lbl{visibility:hidden}
+  }
+</style>
+</head>
+<body>
+<div class="pv-bar">设计预览 · 方案 B / C<span>切换查看 · 静态示意，未改真实页面</span></div>
+<div class="sw">
+  <button class="on" onclick="showPlan('b',this)">方案 B · 顶部 Tab 分视图</button>
+  <button onclick="showPlan('c',this)">方案 C · 紧凑单列</button>
+</div>
+
+<!-- ============ 方案 B：顶部 Tab ============ -->
+<div class="plan" id="plan-b">
+  <div class="wrap">
+    <div class="head">
+      <h1>notifies<em class="beta">Beta</em> <small>· 控制台</small></h1>
+      <span class="pill">MITNC-1.0</span>
+    </div>
+    <div class="tag">已连接 · joevan · <a href="#">下载 Android 客户端 v0.4.3</a> · <a href="#">退出登录</a></div>
+
+    <div class="tabs">
+      <button class="on" onclick="bTab('msg',this)">消息</button>
+      <button onclick="bTab('ch',this)">通道 <i>4</i></button>
+      <button onclick="bTab('dev',this)">接入 <i>3</i></button>
+    </div>
+
+    <!-- 消息 -->
+    <div id="b-msg">
+      <div class="panel">
+        <h2>概览 <span class="pill">近 14 天</span></h2>
+        <div class="ov">
+          <span><b>1</b>角标</span>
+          <span><b>1</b>未确认 Critical</span>
+          <span><b>12</b>累计告警</span>
+          <span><b>1分20秒</b>平均故障时长</span>
+          <span><b>80%</b>自动恢复率</span>
+        </div>
+        <div class="trend" id="ty1"></div>
+      </div>
+
+      <div class="panel">
+        <h2>事件流 <span class="pill">3</span></h2>
+        <div class="ev">
+          <span class="dot critical"></span>
+          <div class="body"><div class="t">生产库主从延迟持续增大</div><div class="m">从库延迟 32s · db/repl-lag</div></div>
+          <span class="pill active">active <span class="esc">↑2</span></span>
+          <button class="ghost">确认</button><button class="ghost">恢复</button>
+        </div>
+        <div class="ev">
+          <span class="dot warn"></span>
+          <div class="body"><div class="t">证书 7 天内到期</div><div class="m">*.study3d.com · certwatch/cert-expiry</div></div>
+          <span class="pill active">active</span>
+          <button class="ghost">确认</button><button class="ghost">恢复</button>
+        </div>
+        <div class="ev">
+          <span class="dot info"></span>
+          <div class="body"><div class="t">夜间备份任务完成</div><div class="m">work/backup-ok · 12-24 03:10 触发</div></div>
+          <span class="pill active">active</span>
+          <button class="ghost">确认</button><button class="ghost">恢复</button>
+        </div>
+        <details class="more">
+          <summary>最近已结束（4）</summary>
+          <div class="ev" style="opacity:.72">
+            <span class="dot critical"></span>
+            <div class="body"><div class="t">磁盘使用率 95%</div><div class="m">故障 12-23 22:10 → 恢复 12-23 22:42 · 持续 32分 · work/disk-usage</div></div>
+            <span class="pill resolved">resolved</span>
+          </div>
+          <div class="ev" style="opacity:.72">
+            <span class="dot warn"></span>
+            <div class="body"><div class="t">证书 30 天内到期</div><div class="m">故障 12-22 09:00 → 确认 12-22 10:15 · 持续 1小时15分</div></div>
+            <span class="pill ack">ack</span>
+          </div>
+        </details>
+      </div>
+
+      <details class="panel">
+        <summary>发送测试通知</summary>
+        <div class="dbody">
+          <div class="row">
+            <button class="critical-b">Critical</button>
+            <button class="warn-b">Warn</button>
+            <button class="info-b">Info</button>
+          </div>
+          <div class="field">
+            <input placeholder="标题（留空用默认）">
+            <input placeholder="key（留空自动生成）">
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <!-- 通道 -->
+    <div id="b-ch" style="display:none">
+      <div class="panel">
+        <h2>消息通道 <span class="pill">4</span></h2>
+        <div class="ch-note">未订阅通道的消息不提醒，只在 App 的「草稿」段静默显示；订阅、显示名与策略按账号同步到所有设备。</div>
+        <div class="ch">
+          <div class="ch-head">
+            <div class="pt-main"><b>工作台</b><span>work · 消息 12 · 待确认 1 · 最近 12-24 01:20 · 穿透静默</span></div>
+            <div class="pt-acts"><button class="ghost on">已订阅</button><button class="ghost">设置</button><button class="ghost">删除</button></div>
+          </div>
+        </div>
+        <div class="ch">
+          <div class="ch-head">
+            <div class="pt-main"><b>default</b><span>消息 3 · 最近 12-22 18:05</span></div>
+            <div class="pt-acts"><button class="ghost on">已订阅</button><button class="ghost">设置</button></div>
+          </div>
+        </div>
+        <div class="ch">
+          <div class="ch-head">
+            <div class="pt-main"><b class="off">billing</b><span>暂无消息</span></div>
+            <div class="pt-acts"><button class="ghost">未订阅</button><button class="ghost">设置</button><button class="ghost">删除</button></div>
+          </div>
+        </div>
+        <div class="ch">
+          <div class="ch-head">
+            <div class="pt-main"><b class="off">certwatch</b><span>消息 8 · 最近 12-23 09:40</span></div>
+            <div class="pt-acts"><button class="ghost">未订阅</button><button class="ghost">设置</button><button class="ghost">删除</button></div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <input placeholder="通道 ID（如 work）" maxlength="32">
+          <button class="ghost">添加订阅</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 接入 -->
+    <div id="b-dev" style="display:none">
+      <div class="grid2">
+        <div class="panel">
+          <h2>我的推送令牌 <span class="pill">2</span></h2>
+          <div class="ch" style="padding-top:0">
+            <div class="ch-head">
+              <div class="pt-main"><b>work</b><span>生成 12-20 14:00 · 最近使用 12-24 01:20</span></div>
+              <div class="pt-acts"><button class="ghost">重置</button><button class="ghost">删除</button></div>
+            </div>
+          </div>
+          <div class="ch">
+            <div class="ch-head">
+              <div class="pt-main"><b>monitor</b><span>生成 12-18 09:30 · 尚未使用</span></div>
+              <div class="pt-acts"><button class="ghost">重置</button><button class="ghost">删除</button></div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:10px">
+            <input placeholder="令牌名称（如 work）" maxlength="40">
+            <button class="ghost">生成新令牌</button>
+          </div>
+        </div>
+        <div class="panel">
+          <h2>Agent 令牌（MCP） <span class="pill">1</span></h2>
+          <div class="ch" style="padding-top:0">
+            <div class="ch-head">
+              <div class="pt-main"><b>workbuddy</b><span>发消息 · 查消息 · 来源 agent:workbuddy · 最近使用 12-24 00:40</span></div>
+              <div class="pt-acts"><button class="ghost">撤销</button></div>
+            </div>
+          </div>
+          <div class="row" style="margin-top:10px;align-items:center">
+            <input placeholder="令牌名称（如 workbuddy）" maxlength="40" style="min-width:120px">
+            <label class="ag-chk" style="font-size:12px;color:var(--mut)"><input type="checkbox" checked style="flex:none;width:auto"> 发消息</label>
+            <label class="ag-chk" style="font-size:12px;color:var(--mut)"><input type="checkbox" checked style="flex:none;width:auto"> 查消息</label>
+            <button class="ghost">生成 Agent 令牌</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span>notifies · 源码开放 / 自托管告警通知</span>
+      <span><a href="#">GitHub</a> · <a href="#">文档</a></span>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 方案 C：紧凑单列 ============ -->
+<div class="plan" id="plan-c" style="display:none">
+  <div class="wrap narrow">
+    <div class="head">
+      <h1>notifies<em class="beta">Beta</em> <small>· 控制台</small></h1>
+      <span class="pill">MITNC-1.0</span>
+    </div>
+    <div class="tag">已连接 · joevan · <a href="#">下载 Android 客户端 v0.4.3</a> · <a href="#">退出登录</a></div>
+
+    <div class="panel">
+      <h2>概览 <span class="pill">近 14 天</span></h2>
+      <div class="ov">
+        <span><b>1</b>角标</span>
+        <span><b>1</b>未确认 Critical</span>
+        <span><b>12</b>累计告警</span>
+        <span><b>1分20秒</b>平均故障时长</span>
+        <span><b>80%</b>自动恢复率</span>
+      </div>
+      <div class="trend" id="ty2"></div>
+    </div>
+
+    <div class="panel">
+      <h2>事件流 <span class="pill">3</span></h2>
+      <div class="ev">
+        <span class="dot critical"></span>
+        <div class="body"><div class="t">生产库主从延迟持续增大</div><div class="m">从库延迟 32s · db/repl-lag</div></div>
+        <span class="pill active">active <span class="esc">↑2</span></span>
+        <button class="ghost">确认</button><button class="ghost">恢复</button>
+      </div>
+      <div class="ev">
+        <span class="dot warn"></span>
+        <div class="body"><div class="t">证书 7 天内到期</div><div class="m">*.study3d.com · certwatch/cert-expiry</div></div>
+        <span class="pill active">active</span>
+        <button class="ghost">确认</button><button class="ghost">恢复</button>
+      </div>
+      <div class="ev">
+        <span class="dot info"></span>
+        <div class="body"><div class="t">夜间备份任务完成</div><div class="m">work/backup-ok · 12-24 03:10 触发</div></div>
+        <span class="pill active">active</span>
+        <button class="ghost">确认</button><button class="ghost">恢复</button>
+      </div>
+      <details class="more">
+        <summary>最近已结束（4）</summary>
+        <div class="ev" style="opacity:.72">
+          <span class="dot critical"></span>
+          <div class="body"><div class="t">磁盘使用率 95%</div><div class="m">故障 12-23 22:10 → 恢复 12-23 22:42 · 持续 32分 · work/disk-usage</div></div>
+          <span class="pill resolved">resolved</span>
+        </div>
+      </details>
+    </div>
+
+    <div class="panel">
+      <h2>消息通道 <span class="pill">4</span></h2>
+      <div class="ch-note">未订阅通道的消息不提醒，只在 App 的「草稿」段静默显示。</div>
+      <div class="ch">
+        <div class="ch-head">
+          <div class="pt-main"><b>工作台</b><span>work · 消息 12 · 待确认 1 · 穿透静默</span></div>
+          <div class="pt-acts"><button class="ghost on">已订阅</button><button class="ghost">设置</button><button class="ghost">删除</button></div>
+        </div>
+      </div>
+      <div class="ch">
+        <div class="ch-head">
+          <div class="pt-main"><b>default</b><span>消息 3</span></div>
+          <div class="pt-acts"><button class="ghost on">已订阅</button><button class="ghost">设置</button></div>
+        </div>
+      </div>
+      <div class="ch">
+        <div class="ch-head">
+          <div class="pt-main"><b class="off">billing</b><span>暂无消息</span></div>
+          <div class="pt-acts"><button class="ghost">未订阅</button><button class="ghost">设置</button><button class="ghost">删除</button></div>
+        </div>
+      </div>
+      <div class="ch">
+        <div class="ch-head">
+          <div class="pt-main"><b class="off">certwatch</b><span>消息 8</span></div>
+          <div class="pt-acts"><button class="ghost">未订阅</button><button class="ghost">设置</button><button class="ghost">删除</button></div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <input placeholder="通道 ID（如 work）" maxlength="32">
+        <button class="ghost">添加订阅</button>
+      </div>
+    </div>
+
+    <details class="panel">
+      <summary>我的推送令牌 <span class="pill">2</span></summary>
+      <div class="dbody">
+        <div class="ch" style="padding-top:0">
+          <div class="ch-head">
+            <div class="pt-main"><b>work</b><span>生成 12-20 14:00 · 最近使用 12-24 01:20</span></div>
+            <div class="pt-acts"><button class="ghost">重置</button><button class="ghost">删除</button></div>
+          </div>
+        </div>
+        <div class="ch">
+          <div class="ch-head">
+            <div class="pt-main"><b>monitor</b><span>生成 12-18 09:30 · 尚未使用</span></div>
+            <div class="pt-acts"><button class="ghost">重置</button><button class="ghost">删除</button></div>
+          </div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <input placeholder="令牌名称（如 work）" maxlength="40">
+          <button class="ghost">生成新令牌</button>
+        </div>
+      </div>
+    </details>
+
+    <details class="panel">
+      <summary>Agent 令牌（MCP） <span class="pill">1</span></summary>
+      <div class="dbody">
+        <div class="ch" style="padding-top:0">
+          <div class="ch-head">
+            <div class="pt-main"><b>workbuddy</b><span>发消息 · 查消息 · 来源 agent:workbuddy · 最近使用 12-24 00:40</span></div>
+            <div class="pt-acts"><button class="ghost">撤销</button></div>
+          </div>
+        </div>
+      </div>
+    </details>
+
+    <details class="panel">
+      <summary>发送测试通知</summary>
+      <div class="dbody">
+        <div class="row">
+          <button class="critical-b">Critical</button>
+          <button class="warn-b">Warn</button>
+          <button class="info-b">Info</button>
+        </div>
+        <div class="field">
+          <input placeholder="标题（留空用默认）">
+          <input placeholder="key（留空自动生成）">
+        </div>
+      </div>
+    </details>
+
+    <div class="foot">
+      <span>notifies · 源码开放 / 自托管告警通知</span>
+      <span><a href="#">GitHub</a> · <a href="#">文档</a></span>
+    </div>
+  </div>
+</div>
+
+<script>
+  function trend(id){
+    const data = [0,0,1,0,2,0,0,0,1,3,0,0,2,1];
+    const labels = ['12-11','12-12','12-13','12-14','12-15','12-16','12-17','12-18','12-19','12-20','12-21','12-22','12-23','12-24'];
+    const max = Math.max(...data, 1);
+    document.getElementById(id).innerHTML = data.map((v, i) => {
+      const h = v ? Math.max(4, Math.round(v / max * 38)) : 2;
+      const style = v ? `height:${h}px` : 'height:2px;background:var(--line)';
+      return `<div class="tb"><div class="tb-v">${v ? v + '次' : ''}</div><div class="tb-bar" style="${style}"></div><div class="tb-lbl">${labels[i]}</div></div>`;
+    }).join('');
+  }
+  trend('ty1'); trend('ty2');
+
+  function showPlan(p, btn){
+    document.getElementById('plan-b').style.display = p === 'b' ? '' : 'none';
+    document.getElementById('plan-c').style.display = p === 'c' ? '' : 'none';
+    document.querySelectorAll('.sw button').forEach(b => b.classList.toggle('on', b === btn));
+  }
+  function bTab(id, btn){
+    ['msg','ch','dev'].forEach(k => {
+      document.getElementById('b-' + k).style.display = k === id ? '' : 'none';
+    });
+    document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b === btn));
+  }
+  if (location.hash === '#c') showPlan('c', document.querySelectorAll('.sw button')[1]);
+</script>
+</body>
+</html>
