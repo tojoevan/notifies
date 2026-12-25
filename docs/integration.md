@@ -29,11 +29,33 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 - 同一 `source+key` 已被确认/恢复后再次以 `state` 推送，会**重新激活**为新事件并重置升级。
 - `source` 建议用服务名（`workbench`、`certwatch`），同一服务的 key 才互相覆盖。
 
+### 2.1 需要确认 vs 不需要确认（契约 `v1.1`，新增 `ack_required`）
+
+`mode` 管合并与恢复，`ack_required` 管**是否要求人工介入并填写处置说明**，两者正交：
+
+| 类型 | 典型场景 | 推荐参数 | 表现 |
+|---|---|---|---|
+| **需要确认**（`ack_required:true`） | 需人工排查/处置的故障：主机宕机、磁盘满、证书失效、人工审批 | `mode:"state"` + `key` + `warn/critical` | 进 App「待确认」页签、计入角标/徽标/小部件、显示「确认」按钮与「持续时长」；`critical` 参与 1/5/15 分钟升级与循环响铃 |
+| **不需要确认**（`ack_required:false`） | 一次性结果回执（备份成功、部署完成）；或由脚本自动闭环的告警（恢复时调 `/api/resolved`） | `event` + `info/warn`，或 `mode:"state"` + `key` + `ack_required:false` | 不进待确认、不计角标、不显示「确认」与「持续时长」、不参与升级。`event` 落库即 `done`；`state` 保持 `active` 表示告警进行中，由 `/api/resolved` 消除 |
+
+**缺省推导**（兼容旧接入方，不传 `ack_required` 时自动生效）：
+
+| 条件 | 默认 `ack_required` |
+|---|---|
+| `severity:"critical"` | **强制 `true`**（循环响铃必须有确认或恢复来终止） |
+| `mode:"event"` 或 `severity:"info"` | `false` |
+| 其余 `mode:"state"`（`warn`） | `true` |
+
+- **显式声明最稳**：新代码建议显式传 `ack_required: true/false`，将来服务端调整默认规则也不受影响。
+- **运行时回显**：`/api/notify` 返回事件 JSON 含 `ack_required` 与 `state`，发送方可直接断言是否符合预期；对 `ack_required:false` 的消息调 `/api/ack` 会返回 `400`，并自动剔除 `actions` 里的 `ack` 按钮。
+- **能力探测**：`GET /health` 返回 `contract:"v1.1"` 与 `ack_required` 默认规则，接入方可在部署前探测服务端契约版本。
+
 ## 3. 消息字段速查
 
 | 字段 | 说明 |
 |---|---|
 | `severity` | `critical`（常驻通知 + 循环响铃 + 未确认 1/5/15 分钟升级）／`warn`（响一次，不升级）／`info`（静默，只进事件流） |
+| `ack_required` | 可选布尔：是否需要人工确认并填说明；缺省按 §2.1 推导，`critical` 强制 `true`。返回事件 JSON 中回显 |
 | `title` | 必填，≤120 字 |
 | `channel` / `channel_label` | 订阅与首页分段单位（小写字母数字 `._-`，≤32；缺省 `default`）／显示名（≤24） |
 | `summary` | 一句话结论，通知正文优先取它；不传则取 `body` |
@@ -54,7 +76,7 @@ AUTH="Authorization: Bearer npt_xxx"
 # 告警（持续期间可用同 key 刷新描述）
 curl -s -X POST $BASE/api/notify -H "$AUTH" -H 'Content-Type: application/json' -d '{
   "source":"workbench","key":"backup-disk","channel":"work","channel_label":"工作台",
-  "kind":"work.backup_failed","severity":"critical",
+  "kind":"work.backup_failed","severity":"critical","ack_required":true,
   "title":"夜间备份失败","summary":"备份目标磁盘剩余 2%，rsync 退出码 23",
   "fields":[{"label":"主机","value":"racknerd1","format":"code"},
             {"label":"开始时间","value":"2026-12-24 03:10","format":"time"}],
@@ -68,8 +90,27 @@ curl -s -X POST $BASE/api/resolved -H "$AUTH" -H 'Content-Type: application/json
 ```
 
 - `/api/ack` `{source,key,note}` 面向人工确认（App 里点确认会走），服务端自动恢复优先用 `/api/resolved`。
-- 每次推送返回事件的 `state`，恢复后为 `resolved`。
+- 每次推送返回事件的 `state`（`active` / `done`）和 `ack_required`；恢复后为 `resolved`。
 - 建议同一服务内的 key 用固定语义（主机/任务/指标），保证同 key 能合并。
+
+**不需要确认的两种写法**：
+
+```bash
+# 1) 一次性成功回执：event + info，落库即 done，不进待确认
+curl -s -X POST $BASE/api/notify -H "$AUTH" -H 'Content-Type: application/json' -d '{
+  "source":"workbench","channel":"work","channel_label":"工作台",
+  "kind":"work.backup_ok","severity":"info","ack_required":false,
+  "title":"备份成功","summary":"快照已校验通过"}'
+
+# 2) 自动恢复型告警：state + 固定 key + ack_required:false，恢复时调 /api/resolved
+curl -s -X POST $BASE/api/notify -H "$AUTH" -H 'Content-Type: application/json' -d '{
+  "source":"workbench","channel":"work","key":"backup_failed",
+  "kind":"work.backup_failed","severity":"warn","ack_required":false,
+  "title":"备份失败","summary":"rsync 超时"}'
+# 恢复后消除：
+curl -s -X POST $BASE/api/resolved -H "$AUTH" -H 'Content-Type: application/json' \
+  -d '{"source":"workbench","key":"backup_failed"}'
+```
 
 ## 5. 限制与错误
 
@@ -87,9 +128,10 @@ curl -s -X POST $BASE/api/resolved -H "$AUTH" -H 'Content-Type: application/json
 
 ## 6. 接入自检清单
 
-1. `curl -s https://notifies.study3d.com/health` 返回 `{"ok":true}`。
+1. `curl -s https://notifies.study3d.com/health` 返回 `{"ok":true,"contract":"v1.1",...}`；确认 `ack_required.supported` 为 `true`。
 2. 先用测试 `key` 发一条 `info`，在 App「消息」或控制台事件流看到它，进入的段正确（新通道要先订阅）。
 3. 发 `critical` → 手机常驻通知 + 循环响铃；等 1/5/15 分钟未确认出现「升级×N」。
 4. 调 `/api/resolved` → App 通知消失、角标归零、事件到「最近已结束」。
 5. 发一条 `event`（不传 `key`）→ 可重复收到多条，而不是覆盖。
-6. 非紧急通知建议 `warn`/`info`；夜间静默时段默认只免响铃，`critical` 默认穿透。
+6. 发一条 `event` + `info`（不传 `ack_required`）→ 返回 `state:"done", ack_required:false`，App 不显示「确认」与「持续时长」，也不计入待确认角标。
+7. 非紧急通知建议 `warn`/`info`；夜间静默时段默认只免响铃，`critical` 默认穿透。

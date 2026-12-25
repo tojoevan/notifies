@@ -1317,7 +1317,8 @@ class MainActivity : Activity() {
             setPadding(dp(8), 0, 0, 0)
         }, LinearLayout.LayoutParams(dp(if (showChannel) 84 else 56), ViewGroup.LayoutParams.WRAP_CONTENT))
         // 右侧列固定列宽、左对齐，时间/确认从同一位置开始
-        if (ended) card.addView(TextView(this).apply {
+        val ackRequired = e.optBoolean("ack_required", true)
+        if (ended || !ackRequired) card.addView(TextView(this).apply {
             text = shortTime
             textSize = 12f
             setTextColor(cMuted)
@@ -1353,7 +1354,10 @@ class MainActivity : Activity() {
         val sev = e.optString("severity")
         val sevLabel = when (sev) { "critical" -> "紧急"; "warn" -> "警告"; else -> "信息" }
         val isAck = e.optString("state") == "ack"
-        val stText = if (ended) (if (isAck) "已确认" else "已恢复") else "待确认"
+        val isDone = e.optString("state") == "done"
+        val ackRequired = e.optBoolean("ack_required", true)
+        val stText = if (ended) (if (isAck) "已确认" else if (isDone) "已结束" else "已恢复")
+                     else (if (ackRequired) "待确认" else "进行中")
         val start = fmtTime(e.optString("created_at"))
         val endRaw = e.optString("acked_at").ifBlank { e.optString("updated_at") }
         val end = fmtTime(endRaw)
@@ -1413,7 +1417,7 @@ class MainActivity : Activity() {
             start.isBlank() -> ""
             ended -> listOf(
                 "${start.take(11)} → $endShort",
-                if (dur.isNotBlank()) "持续 $dur" else ""
+                if (isAck && dur.isNotBlank()) "持续 $dur" else ""
             ).filter { it.isNotBlank() }.joinToString(" · ")
             else -> "${start.take(11)} 起"
         }
@@ -1427,11 +1431,12 @@ class MainActivity : Activity() {
             appendLine("级别：$sevLabel（$sev）")
             appendLine("key：${e.optString("key")}")
             appendLine("来源：${e.optString("source")}")
-            appendLine("状态：$stText" + if (e.optString("mode") == "event") " · 一次性" else "")
+            appendLine("状态：$stText" + (if (e.optString("mode") == "event") " · 一次性" else "") +
+                       (if (!ackRequired) " · 无需确认" else ""))
             if (start.isNotBlank()) appendLine("开始时间：$start")
-            val endLabel = if (isAck) "确认时间" else "恢复时间"
+            val endLabel = if (isAck) "确认时间" else if (isDone) "结束时间" else "恢复时间"
             if (end.isNotBlank() && ended) appendLine("$endLabel：$end")
-            if (dur.isNotBlank() && ended) appendLine("持续时长：$dur")
+            if (isAck && dur.isNotBlank() && ended) appendLine("持续时长：$dur")
             if (esc > 0) appendLine("升级次数：$esc")
             if (note.isNotBlank()) appendLine("应答说明：$note")
             val rawData = e.opt("data")
@@ -1488,7 +1493,7 @@ class MainActivity : Activity() {
             try { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(primaryUrl))) }
             catch (_: Exception) { Toast.makeText(this, "无法打开该网址", Toast.LENGTH_SHORT).show() }
         }
-        if (!ended) b.setNeutralButton("确认并填写说明") { _, _ -> onAck?.invoke() }
+        if (!ended && ackRequired) b.setNeutralButton("确认并填写说明") { _, _ -> onAck?.invoke() }
         dlg = b.create()
         dlg.show()
     }

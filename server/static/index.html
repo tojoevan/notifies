@@ -69,7 +69,7 @@
   .ev .body{flex:1;min-width:0}.ev .t{font-weight:600}
   .ev .m{color:var(--mut);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .pill{font-size:11px;padding:2px 8px;border-radius:20px;background:#eef0f4;color:var(--mut)}
-  .pill.active{color:#b45309}.pill.ack{color:#1a7f37}.pill.resolved{color:var(--mut)}
+  .pill.active{color:#b45309}.pill.ack{color:#1a7f37}.pill.resolved{color:var(--mut)}.pill.done{color:var(--mut)}
   .pill .esc{color:#c0353a;font-weight:700}
   .empty{color:var(--mut);text-align:center;padding:24px}
   .trend{display:flex;align-items:flex-end;gap:5px;height:72px;padding-top:14px;overflow:hidden}
@@ -317,8 +317,8 @@ function render(){
   $('ev-count').textContent = list.length;
   $('events').innerHTML = list.length ? groupByChannel(list).map(g => `<div class="ev-grp">${grpHead(g)}${g.items.map(e=>{
     const pill = `<span class="pill ${e.state}">${e.state}${e.escalate?' <span class="esc">↑'+e.escalate+'</span>':''}</span>`;
-    const act = `<button class="ghost" onclick="act('ack','${e.source}','${e.key}')">确认</button>
-         <button class="ghost" onclick="act('resolved','${e.source}','${e.key}')">恢复</button>`;
+    const act = `${e.ack_required !== false ? `<button class="ghost" onclick="act('ack','${e.source}','${e.key}')">确认</button>` : ''}
+         ${e.mode !== 'event' ? `<button class="ghost" onclick="act('resolved','${e.source}','${e.key}')">恢复</button>` : ''}`;
     return `<div class="ev">
       <span class="dot ${e.severity}"></span>
       <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${esc(e.summary || e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#1a7f37">应答说明：${esc(e.ack_note)}</div>`:''}</div>
@@ -333,18 +333,20 @@ function render(){
     const end = e.state==='ack' ? (e.acked_at || e.updated_at) : e.updated_at;
     const s = fmtIso(e.created_at), en = fmtIso(end);
     const dur = (s && en) ? fmtDur(new Date(e.created_at), new Date(end)) : '';
-    const line = (s ? `故障 ${s}` : '') + (en ? `${s?' → ':''}${e.state==='ack'?'确认':'恢复'} ${en}` : '') +
-                 (dur ? ` · 持续 ${dur}` : '');
+    const endLabel = e.state==='ack' ? '确认' : (e.state==='done' ? '结束' : '恢复');
+    const isAck = e.state==='ack';
+    const line = (s ? `开始 ${s}` : '') + (en ? `${s?' → ':''}${endLabel} ${en}` : '') +
+                 (isAck && dur ? ` · 持续 ${dur}` : '');
     return `<div class="ev" style="opacity:.72">
       <span class="dot ${e.severity}"></span>
       <div class="body"><div class="t">${esc(e.title)}</div><div class="m">${line}</div><div class="m">${esc(e.summary || e.body)} · ${e.source}/${e.key}</div>${e.ack_note?`<div class="m" style="color:#1a7f37">应答说明：${esc(e.ack_note)}</div>`:''}</div>
-      <span class="pill ${e.state}">${e.state}</span></div>`;
+      <span class="pill ${e.state}">${e.state==='done'?'结束':e.state}</span></div>`;
   }).join('')}</div>`).join('');
 }
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));}
 function upsert(e){
   const k = e.source+'/'+e.key;
-  if(e.state==='active'){ events.set(k, e); endedEvents.delete(k); }
+  if(e.state==='active' && e.ack_required !== false){ events.set(k, e); endedEvents.delete(k); }
   else { events.delete(k); endedEvents.set(k, e); }
   render();
 }

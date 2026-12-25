@@ -44,6 +44,8 @@ def main():
         # 健康检查 & 鉴权
         r = c.get("/health")
         ok(r.status_code == 200 and r.json().get("ok") is True, "health ok")
+        ok(r.json().get("contract") == "v1.1" and r.json()["ack_required"]["supported"] is True,
+           "health 契约声明 v1.1")
         ok(c.get("/api/events").status_code == 401, "events 未登录 401")
         ok(c.post("/api/notify", json={"source": "s", "key": "k", "severity": "info", "title": "t"}).status_code == 401,
            "notify 未登录 401")
@@ -92,6 +94,58 @@ def main():
         # resolved 流转
         r = c.post("/api/resolved", headers=A, json={"source": "s", "key": "k1"})
         ok(r.json()["state"] == "resolved", "resolved")
+
+        # ── v1.1 ack_required：明确「需要确认」与「无需确认」 ──
+        # 默认推导：event/info 无需确认；state+warn/critical 需确认
+        r = c.post("/api/notify", headers=A, json={
+            "source": "gallery", "channel": "gallery", "severity": "info",
+            "title": "画廊异地备份成功", "actions": [{"type": "ack"},
+            {"type": "open_url", "label": "打开", "url": "https://gallery.njit.top"}]})
+        ev = r.json()
+        ok(ev["mode"] == "event" and ev["state"] == "done" and ev["ack_required"] is False,
+           "event+info 默认无需确认且落 done")
+        ok(len(ev["actions"]) == 1 and ev["actions"][0]["type"] == "open_url",
+           "无需确认时剔除 ack 动作")
+        ok(c.post("/api/ack", headers=A, json={"source": "gallery", "key": ev["key"]}).status_code == 400,
+           "无需确认的消息拒绝 ack 400")
+
+        r = c.post("/api/notify", headers=A, json={
+            "source": "gallery", "channel": "gallery", "key": "backup_failed",
+            "severity": "warn", "title": "备份失败", "ack_required": False})
+        ev = r.json()
+        ok(ev["mode"] == "state" and ev["state"] == "active" and ev["ack_required"] is False,
+           "显式 ack_required=false 的 state 告警保持 active 但不需确认")
+        ok(c.get("/api/poll", headers=A).json()["active"] == [],
+           "poll 待确认快照不含无需确认的 active")
+        ok(c.get("/api/stats", headers=A).json()["badge"] == 0, "stats 徽标不含无需确认告警")
+        ch = next(x for x in c.get("/api/channels", headers=A).json()["channels"]
+                  if x["channel"] == "gallery")
+        ok(ch["active_count"] == 0, "通道待确认数不含无需确认告警")
+        ok(c.post("/api/ack", headers=A, json={"source": "gallery", "key": "backup_failed"}).status_code == 400,
+           "自动恢复型告警不接受人工 ack")
+        ok(c.post("/api/resolved", headers=A,
+                  json={"source": "gallery", "key": "backup_failed"}).json()["state"] == "resolved",
+           "自动恢复型告警走 resolved 消除")
+
+        r = c.post("/api/notify", headers=A, json={
+            "source": "work", "key": "host_offline", "severity": "warn", "title": "主机离线"})
+        ok(r.json()["ack_required"] is True and r.json()["state"] == "active",
+           "state+warn 默认需确认")
+        ok(len(c.get("/api/poll", headers=A).json()["active"]) == 1, "poll 只含需确认告警")
+        ok(c.get("/api/stats", headers=A).json()["badge"] == 1, "stats 徽标计入需确认告警")
+
+        r = c.post("/api/notify", headers=A, json={
+            "source": "work", "key": "cert_expiring", "severity": "critical",
+            "title": "证书将过期", "ack_required": False})
+        ok(r.json()["ack_required"] is True, "critical 强制需确认")
+        r = c.post("/api/notify", headers=A, json={
+            "source": "work", "severity": "warn", "title": "需人工复核", "ack_required": True})
+        ok(r.json()["ack_required"] is True and r.json()["state"] == "active",
+           "event 显式 ack_required=true 可进待确认")
+        # 清理本组测试告警，避免影响后续断言
+        for k in ("host_offline", "cert_expiring"):
+            c.post("/api/resolved", headers=A, json={"source": "work", "key": k})
+        c.post("/api/ack", headers=A, json={"source": "work", "key": r.json()["key"]})
 
         # 推送限流：每用户独立，超限 429 + Retry-After
         old_limit = srv.RATE_LIMIT

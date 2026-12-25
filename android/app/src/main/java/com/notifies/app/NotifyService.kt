@@ -306,7 +306,10 @@ class NotifyService : Service() {
                     val arr = msg.optJSONArray("events") ?: JSONArray()
                     for (i in 0 until arr.length()) {
                         val e = arr.getJSONObject(i)
-                        active[e.getString("key")] = e
+                        // 只有「需要确认」的 active 才进待确认集合；无需确认的落历史/动态
+                        if (e.optBoolean("ack_required", true) && e.optString("state") == "active") {
+                            active[e.getString("key")] = e
+                        }
                     }
                     // 后面还有 history 补拉时先不推进游标，等 history 处理完再推进；否则中途崩溃会漏事件
                     if (!msg.optBoolean("has_history", false)) Store.setLastSeq(this, msg.optLong("seq", 0))
@@ -324,7 +327,7 @@ class NotifyService : Service() {
                         val e = arr.getJSONObject(i)
                         val seq = e.optLong("seq", 0)
                         if (seq > maxSeq) maxSeq = seq
-                        if (e.optString("state") == "active") {
+                        if (e.optBoolean("ack_required", true) && e.optString("state") == "active") {
                             active[e.getString("key")] = e
                         } else {
                             active.remove(e.getString("key"))
@@ -339,7 +342,12 @@ class NotifyService : Service() {
                     if (msg.optString("type") == "new") muted = false // 新消息重新开始响铃
                     val e = msg.getJSONObject("event")
                     Store.setLastSeq(this, e.optLong("seq", 0))
-                    active[e.getString("key")] = e
+                    if (e.optBoolean("ack_required", true) && e.optString("state") == "active") {
+                        active[e.getString("key")] = e
+                    } else {
+                        active.remove(e.getString("key"))
+                        recordHistory(e)
+                    }
                     try { showEventNotification(e) }
                     catch (e2: Exception) { Log.e(TAG, "notify failed", e2) }
                     reconcile()

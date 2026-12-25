@@ -48,6 +48,7 @@ object Notif {
         val esc = e.optInt("escalate", 0)
         val displayTitle = if (sev == "critical" && esc > 0) "$title  ⚠升级×$esc" else title
         val key = e.getString("key")
+        val ackRequired = e.optBoolean("ack_required", true)
 
         // 确认按钮拉起 App，由用户在列表中填写说明后应答
         val ackIntent = Intent(ctx, MainActivity::class.java).apply {
@@ -100,8 +101,7 @@ object Notif {
             .setBadgeIconType(Notification.BADGE_ICON_SMALL)
             .setOngoing(false) // HyperOS 下 ongoing 通知不计入桌面角标，必须保持 false
             .setOnlyAlertOnce(true) // 同一条消息更新/重建只响一次，不再反复弹横幅
-            .setAutoCancel(sev != "critical")
-            .setDeleteIntent(delPi)
+            .setAutoCancel(sev != "critical" || !ackRequired)
             .setContentIntent(contentPi)
 
         // 自定义动作按钮（最多 2 个，加上固定的「确认」共 3 个，Android 通知栏上限）
@@ -137,7 +137,10 @@ object Notif {
             builder.addAction(android.R.drawable.ic_menu_share, label, actPi)
             added++
         }
-        builder.addAction(android.R.drawable.ic_menu_save, "确认", pi)
+        if (ackRequired) {
+            builder.setDeleteIntent(delPi)
+            builder.addAction(android.R.drawable.ic_menu_save, "确认", pi)
+        }
 
         ctx.getSystemService(NotificationManager::class.java)
             .notify(notifId(ctx, key), builder.build())

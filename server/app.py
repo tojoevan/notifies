@@ -41,6 +41,7 @@ SID_COOKIE = "nt_session"
 STATE_COOKIE = "nt_oidc_state"
 
 SEVERITIES = {"critical", "warn", "info"}
+CONTRACT_VERSION = "v1.1"  # v1.1 起支持 ack_required（显式区分「需要确认」与「无需确认」）
 _lock = threading.Lock()
 _rate_lock = threading.Lock()
 _rate_hits: dict = {}
@@ -73,6 +74,7 @@ _conn.execute("""CREATE TABLE IF NOT EXISTS events (
     seq INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL, updated_at TEXT NOT NULL, acked_at TEXT,
     ack_note TEXT, click_url TEXT, actions TEXT,
+    ack_required INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (owner, source, key))""")
 # 旧库迁移：缺列则补（SQLite ADD COLUMN 幂等保护）
 _ev_cols = {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}
@@ -90,6 +92,7 @@ if "owner" not in _ev_cols:
         seq INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL, updated_at TEXT NOT NULL, acked_at TEXT,
         ack_note TEXT, click_url TEXT, actions TEXT,
+        ack_required INTEGER NOT NULL DEFAULT 1,
         PRIMARY KEY (owner, source, key))""")
     _conn.execute(
         "INSERT INTO events(owner,source,key,severity,title,body,data,state,escalate,"
@@ -120,6 +123,12 @@ if "channel" not in _ev_cols:
     ):
         _conn.execute(ddl)
     _conn.execute("DELETE FROM events")
+# v1.1：显式区分「需要人工确认」与「无需确认」。历史数据按旧行为推导回填：
+# 一次性 event 与纯信息 info 不要求确认，state 告警维持需确认。
+_ev_cols = {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}
+if "ack_required" not in _ev_cols:
+    _conn.execute("ALTER TABLE events ADD COLUMN ack_required INTEGER NOT NULL DEFAULT 1")
+    _conn.execute("UPDATE events SET ack_required=0 WHERE mode='event' OR severity='info'")
 _conn.execute("""CREATE TABLE IF NOT EXISTS subscriptions (
     owner TEXT NOT NULL,
     device_id TEXT NOT NULL DEFAULT '',
@@ -181,6 +190,7 @@ def row2dict(r):
     d["channel_label"] = d.get("channel_label") or ""
     d["kind"] = d.get("kind") or ""
     d["mode"] = d.get("mode") or "state"
+    d["ack_required"] = bool(d.get("ack_required", 1))
     d["summary"] = d.get("summary") or ""
     d["group"] = d.get("group_key") or ""
     d["group_label"] = d.get("group_label") or ""
@@ -243,6 +253,7 @@ class NotifyIn(BaseModel):
     channel_label: str = ""
     kind: str = ""
     mode: str = "state"
+    ack_required: bool | None = None
     summary: str = ""
     fields: list[dict] = []
     group: str = ""
@@ -270,6 +281,24 @@ _FIELD_FORMATS = {"text", "code", "time", "duration"}
 _SUB_PREF_KEYS = ("notify", "bypassQuiet")
 
 
+def _ack_required_default(mode: str, severity: str) -> bool:
+    """缺省确认要求：critical 必须确认（循环响铃需终止）；event 与 info 为纯告知；其余 state 告警需确认。"""
+    if severity == "critical":
+        return True
+    return mode == "state" and severity != "info"
+
+
+def _coerce_ack_required(raw, mode: str, severity: str) -> bool:
+    """显式 ack_required 优先（兼容 MCP/脚本传字符串），critical 强制 True。"""
+    if raw is None or raw == "":
+        req = _ack_required_default(mode, severity)
+    elif isinstance(raw, bool):
+        req = raw
+    else:
+        req = str(raw).strip().lower() in ("1", "true", "yes", "on")
+    return True if severity == "critical" else bool(req)
+
+
 def _normalize_fields(items) -> list[dict]:
     out = []
     for it in (items or []):
@@ -288,8 +317,9 @@ def _normalize_fields(items) -> list[dict]:
     return out
 
 
-def _normalize_actions(items) -> list[dict]:
-    """动作白名单：ack / open_url；兼容旧版 {label,url,method} 写法；未知类型忽略。"""
+def _normalize_actions(items, ack_required: bool = True) -> list[dict]:
+    """动作白名单：ack / open_url；兼容旧版 {label,url,method} 写法；未知类型忽略。
+    无需确认的消息自动剔除 ack 动作，避免出现点了没用的「确认」按钮。"""
     out = []
     for it in (items or []):
         if len(out) >= 5:
@@ -301,7 +331,8 @@ def _normalize_actions(items) -> list[dict]:
         url = str(it.get("url") or "").strip()
         method = str(it.get("method") or "").strip().upper()
         if typ == "ack":
-            out.append({"type": "ack", "label": label or "确认", "action": "ack"})
+            if ack_required:
+                out.append({"type": "ack", "label": label or "确认", "action": "ack"})
             continue
         if typ in ("", "open", "open_url") or method in ("GET", "POST", "PUT", "DELETE"):
             if not label or not _is_http_url(url):
@@ -333,7 +364,7 @@ async def escalator():
         with _lock:
             rows = _conn.execute(
                 "SELECT owner,source,key,escalate,created_at FROM events "
-                "WHERE severity='critical' AND state='active'").fetchall()
+                "WHERE severity='critical' AND state='active' AND ack_required=1").fetchall()
         now_s = datetime.now(timezone.utc)
         for r in rows:
             age = (now_s - datetime.fromisoformat(r["created_at"])).total_seconds()
@@ -842,7 +873,8 @@ async def _ingest(owner: str, source: str, m: dict) -> dict:
     group_key = str(m.get("group") or "").strip()[:64]
     group_label = str(m.get("group_label") or "").strip()[:24]
     fields = _normalize_fields(m.get("fields"))
-    actions = _normalize_actions(m.get("actions"))
+    ack_required = _coerce_ack_required(m.get("ack_required"), mode, severity)
+    actions = _normalize_actions(m.get("actions"), ack_required)
     wait = _check_notify_rate(owner)
     if wait:
         raise MessageError(
@@ -873,26 +905,29 @@ async def _ingest(owner: str, source: str, m: dict) -> dict:
         if mode == "state" and old and old["state"] == "active":
             # 同一 key 更新：保留创建时间与升级进度，刷新描述与结构化字段
             _conn.execute(
-                "UPDATE events SET title=?,summary=?,body=?,data=?,click_url=?,actions=?,"
-                "channel=?,channel_label=?,kind=?,mode='state',fields=?,group_key=?,group_label=?,"
-                "updated_at=?,seq=? WHERE owner=? AND source=? AND key=?",
-                (title, summary, body, json.dumps(data), click_url,
+                "UPDATE events SET severity=?,title=?,summary=?,body=?,data=?,click_url=?,actions=?,"
+                "channel=?,channel_label=?,kind=?,mode='state',ack_required=?,"
+                "fields=?,group_key=?,group_label=?,updated_at=?,seq=? "
+                "WHERE owner=? AND source=? AND key=?",
+                (severity, title, summary, body, json.dumps(data), click_url,
                  json.dumps(actions, ensure_ascii=False), channel, channel_label, kind,
-                 json.dumps(fields, ensure_ascii=False), group_key, group_label, ts, seq,
-                 owner, source, key))
+                 int(ack_required), json.dumps(fields, ensure_ascii=False), group_key, group_label,
+                 ts, seq, owner, source, key))
             kind_out = "update"
         else:
-            # 新建或已结束的 key 重新激活：重置升级进度
+            # 新建或已结束的 key 重新激活：
+            # state 保持 active（告警进行中，等待 ack/resolved）；无需确认的 event 直接落 done（纯记录）
+            initial_state = "active" if (mode == "state" or ack_required) else "done"
             _conn.execute(
                 "INSERT OR REPLACE INTO events"
                 "(owner,source,key,severity,title,summary,body,data,click_url,actions,"
-                "channel,channel_label,kind,mode,fields,group_key,group_label,"
+                "channel,channel_label,kind,mode,ack_required,fields,group_key,group_label,"
                 "state,escalate,seq,created_at,updated_at,acked_at,ack_note) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'active',0,?,?,?,NULL,NULL)",
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,NULL,NULL)",
                 (owner, source, key, severity, title, summary, body, json.dumps(data),
                  click_url, json.dumps(actions, ensure_ascii=False), channel, channel_label, kind,
-                 mode, json.dumps(fields, ensure_ascii=False), group_key, group_label,
-                 seq, ts, ts))
+                 mode, int(ack_required), json.dumps(fields, ensure_ascii=False), group_key,
+                 group_label, initial_state, seq, ts, ts))
             kind_out = "new"
         _conn.commit()
         row = _conn.execute(
@@ -924,6 +959,13 @@ async def ack(body: dict, user: dict = Depends(require_personal_user)):
     note = (body.get("note") or "").strip()
     ts = now()
     with _lock:
+        row = _conn.execute(
+            "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
+            (owner, source, key)).fetchone()
+        if not row:
+            return JSONResponse({"error": "not found"}, status_code=404)
+        if not row["ack_required"]:
+            return JSONResponse({"error": "该消息无需确认"}, status_code=400)
         seq = _next_seq()
         _conn.execute(
             "UPDATE events SET state='ack',acked_at=?,updated_at=?,ack_note=?,seq=? "
@@ -933,8 +975,6 @@ async def ack(body: dict, user: dict = Depends(require_personal_user)):
         row = _conn.execute(
             "SELECT * FROM events WHERE owner=? AND source=? AND key=?",
             (owner, source, key)).fetchone()
-    if not row:
-        return JSONResponse({"error": "not found"}, status_code=404)
     await hub.broadcast({"type": "ack", "event": row2dict(row)}, owner)
     return row2dict(row)
 
@@ -997,7 +1037,7 @@ def _channels_for(owner: str) -> list[dict]:
         rows = _conn.execute(
             "SELECT channel, COALESCE(MAX(NULLIF(channel_label,'')),'') AS label, "
             "COUNT(*) AS message_count, "
-            "SUM(CASE WHEN state='active' THEN 1 ELSE 0 END) AS active_count, "
+            "SUM(CASE WHEN state='active' AND ack_required=1 THEN 1 ELSE 0 END) AS active_count, "
             "MAX(created_at) AS last_at "
             "FROM events WHERE owner=? GROUP BY channel ORDER BY last_at DESC", (owner,)).fetchall()
         sub_rows = _conn.execute(
@@ -1094,8 +1134,8 @@ async def poll(since: int | None = None, user: dict = Depends(require_personal_u
     owner = user["sub"]
     with _lock:
         active_rows = _conn.execute(
-            "SELECT * FROM events WHERE owner=? AND state='active' ORDER BY created_at",
-            (owner,)).fetchall()
+            "SELECT * FROM events WHERE owner=? AND state='active' AND ack_required=1 "
+            "ORDER BY created_at", (owner,)).fetchall()
         max_seq = _conn.execute(
             "SELECT COALESCE(MAX(seq),0) AS n FROM events WHERE owner=?", (owner,)).fetchone()["n"]
         change_rows = []
@@ -1113,10 +1153,10 @@ async def stats(user: dict = Depends(require_personal_user)):
     owner = user["sub"]
     with _lock:
         badge = _conn.execute(
-            "SELECT COUNT(*) AS n FROM events WHERE owner=? AND state='active' "
+            "SELECT COUNT(*) AS n FROM events WHERE owner=? AND state='active' AND ack_required=1 "
             "AND severity IN ('critical','warn')", (owner,)).fetchone()["n"]
         critical = _conn.execute(
-            "SELECT COUNT(*) AS n FROM events WHERE owner=? AND state='active' "
+            "SELECT COUNT(*) AS n FROM events WHERE owner=? AND state='active' AND ack_required=1 "
             "AND severity='critical'", (owner,)).fetchone()["n"]
     return {"badge": badge, "critical": critical}
 
@@ -1132,8 +1172,8 @@ async def ws_endpoint(ws: WebSocket, since: int | None = None):
     try:
         with _lock:
             rows = _conn.execute(
-                "SELECT * FROM events WHERE owner=? AND state='active' ORDER BY created_at",
-                (owner,)).fetchall()
+                "SELECT * FROM events WHERE owner=? AND state='active' AND ack_required=1 "
+                "ORDER BY created_at", (owner,)).fetchall()
             max_seq = _conn.execute(
                 "SELECT COALESCE(MAX(seq),0) AS n FROM events WHERE owner=?", (owner,)).fetchone()["n"]
             # 带 since 重连：补发断线期间错过的全部变更（含 ack/resolved），避免划走即丢
@@ -1187,7 +1227,10 @@ async def health():
     try:
         with _lock:
             _conn.execute("SELECT 1").fetchone()
-        return {"ok": True}
+        return {"ok": True, "contract": CONTRACT_VERSION,
+                "ack_required": {"supported": True,
+                                 "default": {"state": "true", "event": "false", "info": "false"},
+                                 "force_true_for": ["critical"]}}
     except Exception:
         return JSONResponse({"ok": False}, status_code=503)
 
@@ -1228,6 +1271,8 @@ _AGENT_GUIDE = {
             "service.project_offline、monitor.stopped、backup.completed",
     "key": "状态型告警传 key（配对键，如主机名/项目名）：同 channel+key 更新合并，resolve_message 消除；"
            "一次性通知不传 key，自动生成且不可消除",
+    "ack_required": "是否需要人工确认并填说明（布尔，可选）。缺省：state+warn/critical 需确认，"
+                    "event 与 info 不需确认；critical 强制需确认。不需确认的消息不进待确认、不计角标",
     "channel": "消息分组，App 首页按已订阅 channel 分段；新 channel 会进「草稿」段，可先 list_channels 查看",
     "fields": "补充键值对，最多 10 个：[{\"label\":\"节点\",\"value\":\"GXY_66\",\"format\":\"text\"}]，"
               "format 可选 text / code / time / duration",
@@ -1297,12 +1342,14 @@ async def send_message(
     url: str = "",
     actions: list[dict] | None = None,
     data: dict | None = None,
+    ack_required: bool | None = None,
 ) -> dict:
     """发送一条消息（告警/通知）到 notifies。
 
     - 传 key：状态型告警，同 channel+key 合并更新，之后可用 resolve_message 消除。
     - 不传 key：一次性通知（自动生成 key，mode=event，不可消除）。
     - kind 用 `<领域>.<事件>`（如 infra.host_offline、infra.cert_expiring、backup.completed）；severity：critical / warn / info。
+    - ack_required 控制是否需人工确认并填说明；缺省 state+warn/critical 需确认，event 与 info 不需确认，critical 强制需确认。
     - channel 决定 App 首页分组与订阅；新 channel 进「草稿」段，可先 list_channels 查看已有通道。
     - fields: [{"label":"节点","value":"GXY_66","format":"text"}]；actions: [{"type":"ack","label":"确认"}] 或
       [{"type":"open_url","label":"查看","url":"https://..."}]；url 为点击通知打开的链接。
@@ -1331,6 +1378,7 @@ async def send_message(
             "channel": channel, "channel_label": channel_label, "key": key, "mode": md,
             "fields": fields or [], "group": group, "group_label": group_label,
             "click_url": url, "actions": actions or [], "data": data or {},
+            "ack_required": ack_required,
         })
     except MessageError as e:
         raise ValueError(e.message)
@@ -1380,12 +1428,12 @@ async def list_channels() -> dict:
 
 @mcp.tool()
 async def list_messages(channel: str = "", state: str = "all", limit: int = 20) -> dict:
-    """查询最近消息（只读）。channel 留空查全部；state：active / ack / resolved / all；limit 默认 20，最多 50。"""
+    """查询最近消息（只读）。channel 留空查全部；state：active / ack / resolved / done / all；limit 默认 20，最多 50。"""
     ag = _current_agent()
     _need_scope(ag, "events:read")
     st = str(state or "all").strip().lower()
-    if st not in ("active", "ack", "resolved", "all"):
-        raise ValueError("state 仅支持 active / ack / resolved / all")
+    if st not in ("active", "ack", "resolved", "done", "all"):
+        raise ValueError("state 仅支持 active / ack / resolved / done / all")
     try:
         n = int(limit or 20)
     except (TypeError, ValueError):
@@ -1409,6 +1457,7 @@ async def list_messages(channel: str = "", state: str = "all", limit: int = 20) 
         item = {k: (r[k] or "") for k in (
             "channel", "kind", "key", "title", "summary", "severity", "state",
             "created_at", "updated_at", "ack_note")}
+        item["ack_required"] = bool(r["ack_required"])
         item["group"] = r["group_key"] or ""
         out.append(item)
     return {"messages": out, "count": len(out)}
@@ -1433,6 +1482,8 @@ async def ack_message(channel: str, key: str, note: str = "") -> dict:
             "ORDER BY updated_at DESC LIMIT 1", (ag["sub"], channel, key)).fetchone()
         if not row:
             return {"ok": True, "changed": False, "channel": channel, "key": key}
+        if not row["ack_required"]:
+            raise ValueError("该消息无需确认")
         seq = _next_seq()
         _conn.execute(
             "UPDATE events SET state='ack',acked_at=?,updated_at=?,ack_note=?,seq=? "

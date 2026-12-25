@@ -163,15 +163,18 @@ async def main():
                 ok(err and "key" in str(d), "mode=state 无 key 报错")
 
                 err, d = await call(s, "list_channels", {})
-                ok(not err and any(c["channel"] == "infra" and c["active_count"] == 2
+                ok(not err and any(c["channel"] == "infra" and c["active_count"] == 1
                                    and c["message_count"] == 2 and c["subscribed"] is True
                                    for c in d["channels"])
-                   and "kind" in d["guide"], "list_channels")
+                   and "kind" in d["guide"] and "ack_required" in d["guide"], "list_channels")
 
                 err, d = await call(s, "list_messages", {"channel": "infra", "state": "active"})
-                ok(not err and d["count"] == 2 and
-                   all(m["channel"] == "infra" for m in d["messages"]), "list_messages active")
+                ok(not err and d["count"] == 1 and
+                   all(m["channel"] == "infra" for m in d["messages"]), "list_messages active 仅需确认")
                 ok("body" not in d["messages"][0] and "group" in d["messages"][0], "list_messages 精简字段")
+                err, d = await call(s, "list_messages", {"channel": "infra", "state": "done"})
+                ok(not err and d["count"] == 1 and d["messages"][0]["ack_required"] is False,
+                   "list_messages done 含无需确认 event")
                 err, d = await call(s, "list_messages", {"state": "bogus"})
                 ok(err, "list_messages 非法 state 报错")
 

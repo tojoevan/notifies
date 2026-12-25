@@ -74,7 +74,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 ```
 
 - **点击跳转与动作按钮**：`click_url` 为点击通知打开的链接（App 未配置时点击打开 App 并定位到该条）；`actions` 为按钮数组（最多 5 项，白名单）：`{"type":"open_url","label":"查看","url":"https://..."}` 打开链接（兼容旧写法 `{label,url}`，带 `method` GET/POST/PUT/DELETE + `body` 时后台发送 HTTP），`{"type":"ack","label":"确认"}` 无副作用（App 本来就有固定确认按钮）；未知 type 忽略。
-- **消息 v1 扩展字段（均可选，向后兼容）**：`channel`（通道，小写字母数字 `._-`，≤32 位，缺省 `default`；订阅与首页分段单位）、`channel_label`（通道显示名）、`kind`（`<领域>.<事件>`，如 `infra.host_offline`；未知按通用模板展示）、`summary`（一句话结论，通知正文优先取它）、`fields`（自由字段数组 `[{label,value,format?}]`，format: text/code/time/duration，最多 10 项）、`group`/`group_label`（聚合键，供小部件/折叠归组）。`mode` 缺省 `state`：同 `source+key` 更新合并、可 `/api/resolved` 或 ack 消除；`mode:"event"` 为一次性事件（不传 `key` 自动生成 `evt_...` 且每次新建，不可消除）：
+- **消息 v1 扩展字段（均可选，向后兼容）**：`channel`（通道，小写字母数字 `._-`，≤32 位，缺省 `default`；订阅与首页分段单位）、`channel_label`（通道显示名）、`kind`（`<领域>.<事件>`，如 `infra.host_offline`；未知按通用模板展示）、`summary`（一句话结论，通知正文优先取它）、`fields`（自由字段数组 `[{label,value,format?}]`，format: text/code/time/duration，最多 10 项）、`group`/`group_label`（聚合键，供小部件/折叠归组）。`mode` 缺省 `state`：同 `source+key` 更新合并、可 `/api/resolved` 或 ack 消除；`mode:"event"` 为一次性事件（不传 `key` 自动生成 `evt_...` 且每次新建，不可消除）。**v1.1 新增 `ack_required`**（可选布尔）：显式区分「需要人工确认并填说明」与「无需确认」，缺省 `state+warn/critical` 为 `true`、`event`/`info` 为 `false`，`critical` 强制 `true`；无需确认的消息不进待确认、不计角标、不显示「确认」与「持续时长」，`event` 落库即 `done`，详见 [docs/integration.md §2.1](docs/integration.md)：
 
 ```json
 {
@@ -132,7 +132,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
   - `send_message(kind, title, summary?, severity?, channel?, key?, mode?, fields?, actions?, group?, group_label?, url?, data?)`：不传 `key` → 一次性通知（`mode=event`，自动生成 key）；传 `key` → 状态型告警（同 `channel+key` 合并）。`owner` 取令牌所属用户，`source` 固定为令牌绑定的 `agent:<name>`。
   - `resolve_message(channel, key)`：消除本令牌来源的 active 告警（幂等）。
   - `list_channels()`：频道目录 + kind/字段约定 `guide`。
-  - `list_messages(channel?, state?, limit?)`：最近消息（`state`: active/ack/resolved/all，最多 50 条）。
+  - `list_messages(channel?, state?, limit?)`：最近消息（`state`: active/ack/resolved/done/all，最多 50 条；返回项含 `ack_required`）。
   - `ack_message(channel, key, note?)`：确认消息（需 `events:ack` 权限）。
 - agent 发出的消息就是普通事件（同一 `/api/events`、WS 广播与 App 展示链路）；agent 不能改订阅、删事件或管理令牌；新 channel 消息仍进「草稿」段。
 - 验证：`cd server && .venv/bin/python mcp_test.py`（临时库 + 本地服务 + 官方 MCP 客户端，45 项检查）。
@@ -145,7 +145,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | `OIDC_ISSUER` | `https://auth.study3d.com` |
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | auth 后台为 notifies 创建的应用凭证 |
 | `NOTIFIES_SESSION_DAYS` / `NOTIFIES_DEVICE_DAYS` | 浏览器会话 / App 设备令牌有效期（默认 30 / 90 天） |
-| `NOTIFIES_HISTORY_DAYS` | 已结束（ack/resolved）事件保留天数（默认 14），超期自动清理 |
+| `NOTIFIES_HISTORY_DAYS` | 已结束（ack/resolved/done）事件保留天数（默认 14），超期自动清理 |
 | `NOTIFIES_ESCALATE_STEPS` | 未确认升级阶梯（秒，逗号分隔），默认 `60,300,900`（1/5/15 分钟） |
 | `NOTIFIES_RATE_LIMIT` | 每个用户每分钟最多 `/api/notify` 次数（默认 60，0 关闭），超限返回 429 |
 
@@ -153,7 +153,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 
 ## 已知限制
 
-- 状态机简化为 `active → ack/resolved`，delivered/read 按设备记录留待后续
+- 状态机简化为 `active → ack/resolved`（`ack_required:true` 需人工确认）与 `done`（`ack_required:false` 的一次性事件落库即结束），delivered/read 按设备记录留待后续
 - 移动端最后一公里用前台服务 + WebSocket 保活（60s 心跳 + 网络恢复即时重连）；进程被杀/WS 断开时由 WorkManager 每 15 分钟拉 `/api/poll` 兜底补通知、角标与小部件；APNs/厂商通道留待后续
 - App「服务」页可配置静默时段（支持跨零点，默认 23:00–07:00，默认关闭）：静默时只免响铃/震动，通知栏条目、角标与待确认列表照常保留；「紧急告警穿透」默认开启，critical 仍会响铃
 - 升级阶梯默认 1/5/15 分钟（可用 `NOTIFIES_ESCALATE_STEPS` 调整）
