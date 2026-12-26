@@ -138,6 +138,21 @@ class NotifyService : Service() {
 
     fun isWsConnected() = wsConnected
 
+    /** 诊断：记录最近一次 WS 结果，附带当前网络类型便于区分 Wi-Fi / 蜂窝。 */
+    private fun wsDiag(s: String) = Store.setWsDiag(this, "$s ${netLabel()}")
+
+    private fun netLabel(): String {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return "net?"
+        val n = cm.activeNetwork ?: return "net=none"
+        val caps = cm.getNetworkCapabilities(n) ?: return "net?"
+        return when {
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "net=wifi"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "net=cell"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "net=eth"
+            else -> "net=other"
+        }
+    }
+
     /** 静默设置变更后，立即重算响铃与通知渠道并刷新界面状态。 */
     fun refreshQuiet() {
         reconcile()
@@ -231,9 +246,9 @@ class NotifyService : Service() {
         wsConnected = false
         old?.cancel()
         val server = Store.server(this)
-        if (server.isBlank()) { Log.w(TAG, "server 未配置，跳过连接"); return }
+        if (server.isBlank()) { wsDiag("skip ${Store.diagTime()} no_server"); Log.w(TAG, "server 未配置，跳过连接"); return }
         val token = Store.token(this)
-        if (token.isBlank()) { Log.w(TAG, "未登录，跳过连接"); return }
+        if (token.isBlank()) { wsDiag("skip ${Store.diagTime()} no_token"); Log.w(TAG, "未登录，跳过连接"); return }
         val wsUrl = server.replace("http://", "ws://").replace("https://", "wss://")
             .trimEnd('/') + "/ws" + (Store.lastSeq(this).let { if (it > 0) "?since=$it" else "" })
         // pingInterval 60s：省电优先，控制帧极轻且足以保活（nginx proxy_read_timeout 3600s）
@@ -243,6 +258,8 @@ class NotifyService : Service() {
             override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
                 if (webSocket !== ws) return
                 wsConnected = true
+                reconnectHandler.removeCallbacksAndMessages(null)
+                wsDiag("connected ${Store.diagTime()}")
                 notifyState()
                 syncHistory()
                 syncMeta()
@@ -258,11 +275,14 @@ class NotifyService : Service() {
                 wsConnected = false
                 notifyState()
                 if (response?.code == 401 || response?.code == 403) { onAuthExpired(); return }
+                val reason = response?.let { "HTTP ${it.code}" } ?: "${t.javaClass.simpleName}:${t.message}"
+                wsDiag("failed ${Store.diagTime()} $reason")
                 Log.w(TAG, "WS failure: ${t.message}"); scheduleReconnect()
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 if (webSocket !== ws) return
                 wsConnected = false
+                wsDiag("closed ${Store.diagTime()} code=$code $reason")
                 notifyState()
                 scheduleReconnect()
             }
@@ -271,6 +291,7 @@ class NotifyService : Service() {
 
     /** 服务端拒绝令牌：停止重连、清本地登录态，并提示重新登录。 */
     private fun onAuthExpired() {
+        wsDiag("auth_expired ${Store.diagTime()}")
         Log.w(TAG, "WS auth rejected")
         ws = null
         reconnectHandler.removeCallbacksAndMessages(null)
@@ -289,9 +310,21 @@ class NotifyService : Service() {
         getSystemService(NotificationManager::class.java).notify(2, n)
     }
 
+    /**
+     * WS 断线自适应退避：先快速重试瞬断，再逐步拉长到 30s→60s→120s 封顶，省电且避免重连风暴。
+     * 连上（onOpen）或网络恢复/手动触发（reconnectNow）会重置 reconnect 并立即连接，退避链随之停止。
+     */
     private fun scheduleReconnect() {
         reconnectHandler.removeCallbacksAndMessages(null)
-        val delay = minOf(500L * (1 shl minOf(reconnect, 6)), 30000L)
+        val delay = when (reconnect) {
+            0 -> 1000L
+            1 -> 2000L
+            2 -> 5000L
+            3 -> 10000L
+            4 -> 30000L
+            5 -> 60000L
+            else -> 120000L
+        }
         reconnect++
         reconnectHandler.postDelayed({ connect() }, delay)
     }

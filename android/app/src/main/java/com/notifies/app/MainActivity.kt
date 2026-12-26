@@ -760,6 +760,14 @@ class MainActivity : Activity() {
             appendLine("received=${Store.received(this@MainActivity)}")
             appendLine("alarm=${Store.alarmState(this@MainActivity)}")
             appendLine("channelShowBadge=$canBadge")
+            appendLine("updateDiag=${Store.updateDiag(this@MainActivity)}")
+            val svc = NotifyService.instance
+            val wsState = when {
+                svc == null -> "stopped"
+                svc.isWsConnected() -> "connected"
+                else -> "disconnected"
+            }
+            appendLine("ws=$wsState wsDiag=${Store.wsDiag(this@MainActivity)}")
         }
     }
 

@@ -33,6 +33,7 @@ object Updater {
     fun check(ctx: Context, cb: (Result) -> Unit) {
         val current = currentVersion(ctx)
         val main = Handler(Looper.getMainLooper())
+        Store.setUpdateDiag(ctx, "checking ${Store.diagTime()}")
         Thread {
             var result = Result(current, null, false, FALLBACK_URL, null)
             // 以自有服务器托管的最新 APK 为准
@@ -49,14 +50,21 @@ object Updater {
                             val latest = j.optString("version").removePrefix("v")
                             if (latest.isNotBlank()) {
                                 result = Result(current, latest, newer(latest, current), "$server/download", "$server/download")
+                                Store.setUpdateDiag(ctx, "ok ${Store.diagTime()} latest=$latest hasUpdate=${result.hasUpdate}")
                                 main.post { cb(result) }
                                 return@Thread
                             }
+                            Store.setUpdateDiag(ctx, "fail ${Store.diagTime()} empty_version")
+                        } else {
+                            Store.setUpdateDiag(ctx, "fail ${Store.diagTime()} HTTP ${resp.code}")
                         }
                     }
                 } catch (e: Exception) {
+                    Store.setUpdateDiag(ctx, "fail ${Store.diagTime()} ${e.javaClass.simpleName}:${e.message}")
                     Log.w(TAG, "server update check failed: ${e.message}")
                 }
+            } else {
+                Store.setUpdateDiag(ctx, "skip ${Store.diagTime()} no_server_or_token")
             }
             // GitHub Release 已停更且版本更旧，不再作为回退源，避免误报「已是最新」
             main.post { cb(result) }

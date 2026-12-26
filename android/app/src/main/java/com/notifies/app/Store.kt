@@ -25,6 +25,8 @@ object Store {
     private const val K_CHANNELS = "channels_cache"
     private const val K_COLLAPSED = "collapsed_sections"
     private const val K_LEGACY_CLEAN = "legacy_channel_clean"
+    private const val K_UPDATE_DIAG = "update_diag"
+    private const val K_WS_DIAG = "ws_diag"
 
     /** Beta：默认连主站，首次安装无需手填服务器地址。 */
     private const val DEFAULT_SERVER = "https://notifies.study3d.com"
@@ -190,6 +192,28 @@ object Store {
     fun setAlarmState(ctx: Context, s: String) {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(K_ALARM, s).apply()
     }
+
+    /** 诊断：最近一次更新检查、WS 连接的结果与失败原因（写入复制诊断文本）。 */
+    fun updateDiag(ctx: Context): String =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_UPDATE_DIAG, "未检查") ?: "未检查"
+
+    fun setUpdateDiag(ctx: Context, s: String) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(K_UPDATE_DIAG, cleanDiag(s)).apply()
+    }
+
+    fun wsDiag(ctx: Context): String =
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(K_WS_DIAG, "未连接") ?: "未连接"
+
+    fun setWsDiag(ctx: Context, s: String) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(K_WS_DIAG, cleanDiag(s)).apply()
+    }
+
+    private fun cleanDiag(s: String): String =
+        s.replace('\n', ' ').replace('\r', ' ').take(160)
+
+    /** 诊断时间统一用本地时分秒，便于与手机时间对照。 */
+    fun diagTime(): String =
+        java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
 
     fun badge(ctx: Context): Int =
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).getInt(K_BADGE, 0)
