@@ -82,6 +82,15 @@ object Updater {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
         } catch (_: Exception) { "0" }
 
+    /** 诊断：用系统 DNS 解析当前服务器域名（与 OkHttp 同源），便于对比 Wi-Fi / 移动数据解析差异。 */
+    fun serverDns(ctx: Context): String {
+        val host = try { java.net.URI(Store.server(ctx)).host } catch (_: Exception) { "" }
+        if (host.isBlank()) return "no_server"
+        return try {
+            java.net.InetAddress.getAllByName(host).joinToString(",") { it.hostAddress ?: "?" }
+        } catch (e: Exception) { "fail:${e.javaClass.simpleName}" }
+    }
+
     /** 当前已安装 APK 的体积，供关于页版本号后展示。 */
     fun currentApkSize(ctx: Context): String =
         try {

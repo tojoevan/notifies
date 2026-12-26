@@ -761,6 +761,7 @@ class MainActivity : Activity() {
             appendLine("alarm=${Store.alarmState(this@MainActivity)}")
             appendLine("channelShowBadge=$canBadge")
             appendLine("updateDiag=${Store.updateDiag(this@MainActivity)}")
+            appendLine("dns=${Updater.serverDns(this@MainActivity)}")
             val svc = NotifyService.instance
             val wsState = when {
                 svc == null -> "stopped"
