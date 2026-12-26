@@ -76,6 +76,14 @@ object Updater {
             ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "0"
         } catch (_: Exception) { "0" }
 
+    /** 当前已安装 APK 的体积，供关于页版本号后展示。 */
+    fun currentApkSize(ctx: Context): String =
+        try {
+            val bytes = java.io.File(ctx.packageManager.getApplicationInfo(ctx.packageName, 0).sourceDir).length()
+            if (bytes < 1024 * 1024) "${maxOf(1, bytes / 1024)} KB"
+            else String.format(java.util.Locale.US, "%.1f MB", bytes / 1048576f)
+        } catch (_: Exception) { "" }
+
     /** 后台下载 APK 到缓存目录，完成后用 FileProvider 拉起系统安装器。 */
     fun downloadAndInstall(ctx: Context, url: String, onStatus: (String) -> Unit) {
         val main = Handler(Looper.getMainLooper())

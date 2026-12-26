@@ -389,7 +389,7 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(8))
         }
         updateView = TextView(this).apply {
-            text = "版本：${Updater.currentVersion(this@MainActivity)}"
+            text = "版本：${Updater.currentVersion(this@MainActivity)} · ${Updater.currentApkSize(this@MainActivity)}"
             textSize = 14f
             setTextColor(cMuted)
             setLineSpacing(0f, 1.25f)
@@ -1003,7 +1003,9 @@ class MainActivity : Activity() {
 
     /** 关于页版本：常态只显示当前版本一行；有新版本时追加蓝色「新版本：x · 点击更新」。 */
     private fun setVersionText(current: String, newVersion: String? = null, checkNote: String = "") {
-        val cur = "版本：$current" + if (checkNote.isBlank()) "" else " · $checkNote"
+        val size = Updater.currentApkSize(this)
+        val cur = "版本：$current" + (if (size.isBlank()) "" else " · $size") +
+            if (checkNote.isBlank()) "" else " · $checkNote"
         versionHeader = cur
         if (newVersion == null) {
             updateView.text = cur
