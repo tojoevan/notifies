@@ -20,6 +20,12 @@ import java.net.URL
 object Updater {
     private const val TAG = "notifies"
     private const val FALLBACK_URL = "https://github.com/tojoevan/notifies/releases"
+    // 复用连接并放宽超时：移动/Wi-Fi 跨境链路偶发抖动时，避免默认 10s 读超时误报检查失败
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+        .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+        .callTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+        .build()
 
     data class Result(
         val current: String,
@@ -44,7 +50,7 @@ object Updater {
                     val sreq = Request.Builder().url("$server/api/apk")
                         .header("Authorization", "Bearer $token")
                         .header("Accept", "application/json").build()
-                    OkHttpClient().newCall(sreq).execute().use { resp ->
+                    http.newCall(sreq).execute().use { resp ->
                         if (resp.isSuccessful) {
                             val j = JSONObject(resp.body?.string() ?: "{}")
                             val latest = j.optString("version").removePrefix("v")
