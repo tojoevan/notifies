@@ -762,6 +762,7 @@ class MainActivity : Activity() {
             appendLine("channelShowBadge=$canBadge")
             appendLine("updateDiag=${Store.updateDiag(this@MainActivity)}")
             appendLine("dns=${Updater.serverDns(this@MainActivity)}")
+            appendLine("ip=${try { Net.cachedIp(this@MainActivity, java.net.URL(Store.server(this@MainActivity)).host) } catch (_: Exception) { "" }}")
             val svc = NotifyService.instance
             val wsState = when {
                 svc == null -> "stopped"

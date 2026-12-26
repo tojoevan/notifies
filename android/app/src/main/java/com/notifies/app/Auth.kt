@@ -7,7 +7,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -37,7 +36,7 @@ object Auth {
             try {
                 val body = JSONObject().put("code", code).toString().toRequestBody(JSON)
                 val req = Request.Builder().url("$server/api/auth/device").post(body).build()
-                OkHttpClient().newCall(req).execute().use { resp ->
+                Net.client(ctx).newCall(req).execute().use { resp ->
                     val text = resp.body?.string() ?: ""
                     if (resp.isSuccessful) {
                         val j = JSONObject(text)
@@ -69,7 +68,7 @@ object Auth {
             try {
                 val req = Request.Builder().url("$server/api/me")
                     .header("Authorization", "Bearer $token").build()
-                OkHttpClient().newCall(req).execute().use { resp ->
+                Net.client(ctx).newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val j = JSONObject(resp.body?.string() ?: "{}")
                         val name = j.optString("name").ifBlank {

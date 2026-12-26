@@ -63,7 +63,7 @@ class NotifyService : Service() {
                     val req = Request.Builder().url("$server/api/subscriptions/$channel")
                         .header("Authorization", "Bearer $token")
                         .put(body.toRequestBody("application/json".toMediaType())).build()
-                    OkHttpClient().newCall(req).execute().close()
+                    Net.client(ctx).newCall(req).execute().close()
                 } catch (e: Exception) { Log.w(TAG, "saveSubscription failed: ${e.message}") }
             }.start()
         }
@@ -78,7 +78,7 @@ class NotifyService : Service() {
                     val req = Request.Builder().url("$server/api/subscriptions/$channel")
                         .header("Authorization", "Bearer $token")
                         .delete().build()
-                    OkHttpClient().newCall(req).execute().use { it.isSuccessful }
+                    Net.client(ctx).newCall(req).execute().use { it.isSuccessful }
                 } catch (e: Exception) {
                     Log.w(TAG, "deleteSubscription failed: ${e.message}")
                     false
@@ -252,7 +252,7 @@ class NotifyService : Service() {
         val wsUrl = server.replace("http://", "ws://").replace("https://", "wss://")
             .trimEnd('/') + "/ws" + (Store.lastSeq(this).let { if (it > 0) "?since=$it" else "" })
         // pingInterval 60s：省电优先，控制帧极轻且足以保活（nginx proxy_read_timeout 3600s）
-        client = OkHttpClient.Builder().pingInterval(60, java.util.concurrent.TimeUnit.SECONDS).build()
+        client = Net.client(this).newBuilder().pingInterval(60, java.util.concurrent.TimeUnit.SECONDS).build()
         val req = Request.Builder().url(wsUrl).header("Authorization", "Bearer $token").build()
         ws = client!!.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: okhttp3.Response) {
@@ -471,7 +471,7 @@ class NotifyService : Service() {
         fun get(path: String, cb: (String?) -> Unit) {
             val req = Request.Builder().url(server + path)
                 .header("Authorization", "Bearer $token").build()
-            OkHttpClient().newCall(req).enqueue(object : okhttp3.Callback {
+            Net.client(this).newCall(req).enqueue(object : okhttp3.Callback {
                 override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                     Log.w(TAG, "meta $path failed: ${e.message}")
                 }
@@ -542,7 +542,7 @@ class NotifyService : Service() {
         val url = Store.server(this).trimEnd('/') + "/api/history?limit=100"
         val req = Request.Builder().url(url)
             .header("Authorization", "Bearer $token").build()
-        OkHttpClient().newCall(req).enqueue(object : okhttp3.Callback {
+        Net.client(this).newCall(req).enqueue(object : okhttp3.Callback {
             override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
                 Log.w(TAG, "history refresh failed: ${e.message}")
                 main.post { onDone(false) }
@@ -587,7 +587,7 @@ class NotifyService : Service() {
                 if (m == "GET") b.get()
                 else b.method(m, if (body.isBlank()) "".toRequestBody(null)
                     else body.toRequestBody("application/json".toMediaType()))
-                val resp = OkHttpClient().newCall(b.build()).execute()
+                val resp = Net.client(this).newCall(b.build()).execute()
                 val good = resp.isSuccessful
                 resp.close()
                 good
@@ -650,7 +650,7 @@ class NotifyService : Service() {
                 val req = okhttp3.Request.Builder().url("$server/api/ack")
                     .header("Authorization", "Bearer $token")
                     .post(body.toRequestBody("application/json".toMediaType())).build()
-                OkHttpClient().newCall(req).execute().close()
+                Net.client(this).newCall(req).execute().close()
             } catch (e: Exception) { Log.w(TAG, "ack failed: ${e.message}") }
         }.start()
     }

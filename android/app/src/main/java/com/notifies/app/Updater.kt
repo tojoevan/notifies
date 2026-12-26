@@ -9,24 +9,15 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URL
 
 /** 自有服务器版本检查 + App 内后台下载 APK 并调起安装（不跳浏览器）。 */
 object Updater {
     private const val TAG = "notifies"
     private const val FALLBACK_URL = "https://github.com/tojoevan/notifies/releases"
-    // 复用连接并放宽超时：移动/Wi-Fi 跨境链路偶发抖动时，避免默认 10s 读超时误报检查失败
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
-        .callTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
-        .build()
-
     data class Result(
         val current: String,
         val latest: String?,
@@ -50,7 +41,7 @@ object Updater {
                     val sreq = Request.Builder().url("$server/api/apk")
                         .header("Authorization", "Bearer $token")
                         .header("Accept", "application/json").build()
-                    http.newCall(sreq).execute().use { resp ->
+                    Net.client(ctx).newCall(sreq).execute().use { resp ->
                         if (resp.isSuccessful) {
                             val j = JSONObject(resp.body?.string() ?: "{}")
                             val latest = j.optString("version").removePrefix("v")
@@ -124,27 +115,25 @@ object Updater {
                     main.post { onStatus("请先在「服务」页使用 Study3D ID 登录后再更新") }
                     return@Thread
                 }
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.instanceFollowRedirects = true
-                if (needsAuth) conn.setRequestProperty("Authorization", "Bearer $token")
-                conn.connectTimeout = 15000
-                conn.readTimeout = 60000
-                val code = conn.responseCode
-                if (code != 200) {
-                    val err = try { conn.errorStream?.bufferedReader()?.use { it.readText() } ?: "" } catch (_: Exception) { "" }
-                    conn.disconnect()
-                    val msg = when (code) {
-                        401, 403 -> "下载失败：需要登录（请先在「服务」页使用 Study3D ID 登录，再重试更新）"
-                        404 -> "下载失败：服务器上没有可用安装包"
-                        else -> "下载失败：HTTP $code"
+                val req = Request.Builder().url(url).apply {
+                    if (needsAuth) header("Authorization", "Bearer $token")
+                }.build()
+                Net.client(ctx).newCall(req).execute().use { resp ->
+                    val code = resp.code
+                    if (code != 200) {
+                        val err = try { resp.body?.string() ?: "" } catch (_: Exception) { "" }
+                        val msg = when (code) {
+                            401, 403 -> "下载失败：需要登录（请先在「服务」页使用 Study3D ID 登录，再重试更新）"
+                            404 -> "下载失败：服务器上没有可用安装包"
+                            else -> "下载失败：HTTP $code"
+                        }
+                        Log.w(TAG, "download http $code: ${err.take(200)}")
+                        main.post { onStatus(msg) }
+                        return@Thread
                     }
-                    Log.w(TAG, "download http $code: ${err.take(200)}")
-                    main.post { onStatus(msg) }
-                    return@Thread
+                    dest.delete()
+                    resp.body?.byteStream()?.use { inp -> dest.outputStream().use { out -> inp.copyTo(out) } }
                 }
-                dest.delete()
-                conn.inputStream.use { inp -> dest.outputStream().use { out -> inp.copyTo(out) } }
-                conn.disconnect()
                 main.post {
                     onStatus("下载完成，正在调起安装…")
                     try {

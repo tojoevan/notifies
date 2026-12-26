@@ -12,7 +12,6 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,7 +36,7 @@ class PollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         val body = try {
             val req = Request.Builder().url(url)
                 .header("Authorization", "Bearer ${Store.token(ctx)}").build()
-            val resp = OkHttpClient().newCall(req).execute()
+            val resp = Net.client(ctx).newCall(req).execute()
             val code = resp.code
             val text = resp.body?.string() ?: ""
             resp.close()
