@@ -56,6 +56,35 @@ object Store {
             .putString(K_HISTORY, json).apply()
     }
 
+    /**
+     * 以当前待确认集合为准，清理本地归档中同 (source, key) 的旧版本。
+     * 服务端同一 key 重新激活时会整行覆盖旧事件（如旧测试告警被真实告警复用），
+     * 若只把新事件写入待确认而不清归档，同一条事件会新旧并存。
+     */
+    fun pruneHistoryForActive(ctx: Context, activeJson: String) {
+        val keys = HashSet<String>()
+        try {
+            val arr = org.json.JSONArray(activeJson)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                keys.add(o.optString("source") + "\u0000" + o.optString("key"))
+            }
+        } catch (_: Exception) { return }
+        if (keys.isEmpty()) return
+        val arr = try { org.json.JSONArray(history(ctx)) } catch (_: Exception) { return }
+        val out = org.json.JSONArray()
+        var changed = false
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("source") + "\u0000" + o.optString("key") in keys) {
+                changed = true
+                continue
+            }
+            out.put(o)
+        }
+        if (changed) setHistory(ctx, out.toString())
+    }
+
     /** 一次性清理旧版本地缓存：消息 v1 之前收到的消息没有 channel（归到 default），统丢弃。 */
     fun cleanupLegacyMessages(ctx: Context) {
         val sp = ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE)
@@ -86,6 +115,12 @@ object Store {
             ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
                 .putLong(K_SEQ, seq).apply()
         }
+    }
+
+    /** 服务端游标回退（库重建/回滚）时归零，使下次同步重新校准。 */
+    fun resetLastSeq(ctx: Context) {
+        ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit()
+            .putLong(K_SEQ, 0L).apply()
     }
 
     /** 服务端历史是否已同步过一次（新装/换机/升级后补齐全量归档，之后不再重复拉）。 */

@@ -335,6 +335,12 @@ class NotifyService : Service() {
             val msg = JSONObject(text)
             when (msg.optString("type")) {
                 "snapshot" -> {
+                    val snapSeq = msg.optLong("seq", 0)
+                    // 服务端游标小于本地（库重建/回滚）：归零并重新补齐归档，避免断线补偿永久失效
+                    if (snapSeq < Store.lastSeq(this)) {
+                        Store.resetLastSeq(this)
+                        syncHistory(force = true)
+                    }
                     active.clear()
                     val arr = msg.optJSONArray("events") ?: JSONArray()
                     for (i in 0 until arr.length()) {
@@ -345,7 +351,7 @@ class NotifyService : Service() {
                         }
                     }
                     // 后面还有 history 补拉时先不推进游标，等 history 处理完再推进；否则中途崩溃会漏事件
-                    if (!msg.optBoolean("has_history", false)) Store.setLastSeq(this, msg.optLong("seq", 0))
+                    if (!msg.optBoolean("has_history", false)) Store.setLastSeq(this, snapSeq)
                     // 重连/重启后重建未确认事件的通知，否则角标与通知栏会缺失；
                     // 通知栏里已有的不重复发（否则每次重连/快照都会再弹一次横幅）
                     restoreMissing(force = !refreshedOnce)
@@ -426,6 +432,7 @@ class NotifyService : Service() {
             if (e.optString("severity") == "critical" && Store.isAlerting(this, e)) critical++
         }
         Store.setEvents(this, arr.toString())
+        Store.pruneHistoryForActive(this, arr.toString())
         Store.setBadge(this, critical)
         pruneStaleNotifications()
         Badge.setHyperOs(this, critical)
@@ -508,8 +515,9 @@ class NotifyService : Service() {
     }
 
     /** 新装/换机/升级后一次性从服务端补齐已结束归档（14 天内），成功后不再重复拉。 */
-    private fun syncHistory() {
-        if (Store.historySynced(this) || Store.token(this).isBlank()) return
+    private fun syncHistory(force: Boolean = false) {
+        if (Store.token(this).isBlank()) return
+        if (!force && Store.historySynced(this)) return
         val c = client ?: return
         val url = Store.server(this).trimEnd('/') + "/api/history?limit=100"
         val req = Request.Builder().url(url)
@@ -528,6 +536,9 @@ class NotifyService : Service() {
                             arr.optJSONObject(i)?.let { recordHistory(it) }
                         }
                         Store.setHistorySynced(this@NotifyService)
+                        arr.optJSONObject(0)?.optLong("seq", 0)?.let {
+                            Store.setLastSeq(this@NotifyService, it)
+                        }
                         notifyState()
                     }
                 }

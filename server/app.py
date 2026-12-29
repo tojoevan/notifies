@@ -1177,8 +1177,13 @@ async def ws_endpoint(ws: WebSocket, since: int | None = None):
             max_seq = _conn.execute(
                 "SELECT COALESCE(MAX(seq),0) AS n FROM events WHERE owner=?", (owner,)).fetchone()["n"]
             # 带 since 重连：补发断线期间错过的全部变更（含 ack/resolved），避免划走即丢
+            # 游标大于服务端 max_seq（库重建/回滚）时视为失效，补最近 100 条已结束事件
             missed = []
-            if since is not None and since < max_seq:
+            if since is not None and since > max_seq:
+                missed = list(reversed(_conn.execute(
+                    "SELECT * FROM events WHERE owner=? AND state!='active' "
+                    "ORDER BY seq DESC LIMIT 100", (owner,)).fetchall()))
+            elif since is not None and since < max_seq:
                 missed = _conn.execute(
                     "SELECT * FROM events WHERE owner=? AND seq>? ORDER BY seq ASC",
                     (owner, since)).fetchall()
@@ -1257,9 +1262,10 @@ async def apple_touch_icon():
 
 @app.get("/")
 async def index(request: Request):
+    no_store = {"Cache-Control": "no-store"}
     if not _resolve_user(request.cookies, request.headers.get("authorization")):
-        return FileResponse(os.path.join(STATIC_DIR, "home.html"))
-    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+        return FileResponse(os.path.join(STATIC_DIR, "home.html"), headers=no_store)
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"), headers=no_store)
 
 
 # ───────────────────────────── Agent 接入（MCP · Streamable HTTP /mcp） ─────────────────────────────

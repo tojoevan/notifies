@@ -81,6 +81,7 @@ class PollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
             if (e.optString("severity") == "critical" && Store.isAlerting(ctx, e)) critical++
         }
         Store.setEvents(ctx, storeArr.toString())
+        Store.pruneHistoryForActive(ctx, storeArr.toString())
         Store.setBadge(ctx, critical)
         Store.setLastSeq(ctx, d.optLong("seq", 0))
         Badge.setHyperOs(ctx, critical)
