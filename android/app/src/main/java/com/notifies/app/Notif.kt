@@ -37,14 +37,14 @@ object Notif {
     }
 
     fun show(ctx: Context, e: JSONObject, silent: Boolean = false, badge: Int = 0) {
-        val sev = e.optString("severity")
+        val sev = e.txt("severity")
         val channel = if (silent) NotifyService.CH_SILENT else when (sev) {
             "critical" -> NotifyService.CH_CRITICAL
             "warn" -> NotifyService.CH_WARN
             else -> NotifyService.CH_INFO
         }
-        val title = e.optString("title")
-        val body = e.optString("summary").ifBlank { e.optString("body") }
+        val title = e.txt("title")
+        val body = e.txt("summary").ifBlank { e.txt("body") }
         val esc = e.optInt("escalate", 0)
         val displayTitle = if (sev == "critical" && esc > 0) "$title  ⚠升级×$esc" else title
         val key = e.getString("key")
@@ -61,7 +61,7 @@ object Notif {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
         // 点击通知：配置了 click_url 则打开链接，否则打开 App 定位到该条消息
-        val clickUrl = e.optString("click_url")
+        val clickUrl = e.txt("click_url")
         val contentPi = if (clickUrl.startsWith("http://") || clickUrl.startsWith("https://")) {
             val view = Intent(Intent.ACTION_VIEW, Uri.parse(clickUrl)).apply {
                 addCategory(Intent.CATEGORY_BROWSABLE)
@@ -110,17 +110,17 @@ object Notif {
         for (i in 0 until acts.length()) {
             if (added >= 2) break
             val a = acts.optJSONObject(i) ?: continue
-            val label = a.optString("label")
-            val url = a.optString("url")
-            if (a.optString("action") == "ack") continue // 底部已有固定「确认」按钮
+            val label = a.txt("label")
+            val url = a.txt("url")
+            if (a.txt("action") == "ack") continue // 底部已有固定「确认」按钮
             if (label.isBlank() || !(url.startsWith("http://") || url.startsWith("https://"))) continue
-            val actPi = if (a.optString("action") == "http") {
+            val actPi = if (a.txt("action") == "http") {
                 val req = Intent(ctx, NotifyService::class.java).apply {
                     action = NotifyService.ACTION_HTTP
                     putExtra("label", label)
                     putExtra("url", url)
-                    putExtra("method", a.optString("method", "GET"))
-                    putExtra("body", a.optString("body", ""))
+                    putExtra("method", a.txt("method", "GET"))
+                    putExtra("body", a.txt("body", ""))
                 }
                 PendingIntent.getService(
                     ctx, key.hashCode() xor (0x3000 + i), req,

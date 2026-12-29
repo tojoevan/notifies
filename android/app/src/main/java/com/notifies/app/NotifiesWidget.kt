@@ -40,16 +40,16 @@ class NotifiesWidget : AppWidgetProvider() {
                 for (i in 0 until arr.length()) items.add(arr.getJSONObject(i))
             } catch (_: Exception) {}
             items.sortWith(compareBy(
-                { if (it.optString("severity") == "critical") 0 else 1 },
+                { if (it.txt("severity") == "critical") 0 else 1 },
                 { -it.optInt("escalate", 0) }
             ))
 
             for (i in LINES.indices) {
                 if (i < items.size) {
                     val e = items[i]
-                    val tag = if (e.optString("severity") == "critical") "紧急" else "警告"
+                    val tag = if (e.txt("severity") == "critical") "紧急" else "警告"
                     val esc = e.optInt("escalate", 0)
-                    val text = "• [$tag] ${e.optString("title")}" +
+                    val text = "• [$tag] ${e.txt("title")}" +
                                (if (esc > 0) " ⚠×$esc" else "")
                     views.setTextViewText(LINES[i], text)
                     views.setViewVisibility(LINES[i], View.VISIBLE)

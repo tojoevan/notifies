@@ -182,6 +182,11 @@ def row2dict(r):
     d["badge"] = int(d["severity"] == "critical" and d["state"] == "active") or int(
         d["severity"] == "warn" and d["state"] == "active")
     d["click_url"] = d.get("click_url") or ""
+    # 文本列在库里可能为 NULL，统一归一化为空串，避免下游把 JSON null 渲染成字面 "null"
+    d["body"] = d.get("body") or ""
+    d["acked_at"] = d.get("acked_at") or ""
+    d["ack_note"] = d.get("ack_note") or ""
+    d["data"] = d.get("data") or "{}"
     try:
         d["actions"] = json.loads(d.get("actions") or "[]")
     except Exception:

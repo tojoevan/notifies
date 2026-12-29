@@ -866,7 +866,7 @@ class MainActivity : Activity() {
         for (raw in listOf(Store.events(this), Store.history(this))) {
             val arr = try { JSONArray(raw) } catch (_: Exception) { continue }
             for (i in 0 until arr.length()) {
-                val ch = arr.optJSONObject(i)?.optString("channel").orEmpty().ifBlank { "default" }
+                val ch = arr.optJSONObject(i)?.txt("channel").orEmpty().ifBlank { "default" }
                 keys.add(ch)
             }
         }
@@ -878,7 +878,7 @@ class MainActivity : Activity() {
         for (ch in keys) {
             val obj = cache.optJSONObject(ch)
             val sub = subs.optJSONObject(ch)
-            val label = sub?.optString("label").orEmpty().ifBlank { obj?.optString("label").orEmpty() }.ifBlank { ch }
+            val label = sub?.txt("label").orEmpty().ifBlank { obj?.txt("label").orEmpty() }.ifBlank { ch }
             val subscribed = Store.isSubscribed(this, ch)
             val prefs = sub?.optJSONObject("prefs") ?: JSONObject()
             val left = LinearLayout(this).apply {
@@ -1072,7 +1072,7 @@ class MainActivity : Activity() {
             if (matchesQuery(e, q)) active.add(e)
         }
         active.sortWith(compareBy(
-            { if (it.optString("severity") == "critical") 0 else 1 },
+            { if (it.txt("severity") == "critical") 0 else 1 },
             { -it.optInt("escalate", 0) }
         ))
         val matched = mutableListOf<Pair<JSONObject, Boolean>>()
@@ -1095,7 +1095,7 @@ class MainActivity : Activity() {
         // 按通道分组：已订阅通道各成一段，未订阅通道汇总到草稿段
         val byChannel = LinkedHashMap<String, MutableList<Pair<JSONObject, Boolean>>>()
         for (item in matched) {
-            val ch = item.first.optString("channel").ifBlank { "default" }
+            val ch = item.first.txt("channel").ifBlank { "default" }
             byChannel.getOrPut(ch) { mutableListOf() }.add(item)
         }
         val cache = Store.channelCache(this)
@@ -1104,7 +1104,7 @@ class MainActivity : Activity() {
         while (ck.hasNext()) channelOrder.add(ck.next())
         fun orderOf(ch: String): Int = channelOrder.indexOf(ch).let { if (it < 0) 999 else it }
         fun latestAt(ch: String): String = byChannel[ch].orEmpty()
-            .maxOfOrNull { it.first.optString("updated_at").ifBlank { it.first.optString("created_at") } }.orEmpty()
+            .maxOfOrNull { it.first.txt("updated_at").ifBlank { it.first.txt("created_at") } }.orEmpty()
         val subscribed = byChannel.keys.filter { Store.isSubscribed(this, it) }
             .sortedWith(compareByDescending<String> { latestAt(it) }.thenBy { orderOf(it) }.thenBy { it })
         val latestCh = subscribed.firstOrNull()
@@ -1117,7 +1117,7 @@ class MainActivity : Activity() {
             val (e, ended) = item
             if (ended) pendingBox.addView(eventCard(e, ended = true, showChannel = showChannel))
             else pendingBox.addView(eventCard(e, ended = false, showChannel = showChannel) {
-                showAckDialog(e.optString("key"), e.optString("title"), e.optString("source"))
+                showAckDialog(e.txt("key"), e.txt("title"), e.txt("source"))
             })
         }
 
@@ -1197,8 +1197,8 @@ class MainActivity : Activity() {
         // 从通知栏点击某条确认时，自动弹出该条应答框
         if (!pendingFocusHandled && pendingFocusKey != null) {
             pendingFocusHandled = true
-            matched.firstOrNull { !it.second && it.first.optString("key") == pendingFocusKey }?.let {
-                showAckDialog(it.first.optString("key"), it.first.optString("title"), it.first.optString("source"))
+            matched.firstOrNull { !it.second && it.first.txt("key") == pendingFocusKey }?.let {
+                showAckDialog(it.first.txt("key"), it.first.txt("title"), it.first.txt("source"))
             }
         }
     }
@@ -1207,7 +1207,7 @@ class MainActivity : Activity() {
         if (q.isBlank()) return true
         return listOf("title", "body", "source", "key", "ack_note",
             "summary", "channel", "channel_label", "kind", "group_label")
-            .any { e.optString(it).lowercase().contains(q) }
+            .any { e.txt(it).lowercase().contains(q) }
     }
 
     /** 列表尾部提示：还有下一批 / 已到末尾。 */
@@ -1286,9 +1286,9 @@ class MainActivity : Activity() {
     /** 单行极简事件卡片：色点 + 名称（14sp）+ 类型（12sp）+ 右侧「确认」或时间；草稿段类型位显示通道名。 */
     private fun eventCard(e: JSONObject, ended: Boolean, showChannel: Boolean = false,
                           onAck: (() -> Unit)? = null): LinearLayout {
-        val sev = e.optString("severity")
+        val sev = e.txt("severity")
         val sevColor = when (sev) { "critical" -> cDanger; "warn" -> 0xFFF5A524.toInt(); else -> 0xFF3E63DD.toInt() }
-        val shortTime = fmtTime(e.optString("created_at")).take(11)
+        val shortTime = fmtTime(e.txt("created_at")).take(11)
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1308,8 +1308,8 @@ class MainActivity : Activity() {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(sevColor) }
             layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(10) }
         })
-        val (name, type) = splitEventTitle(e.optString("title").ifBlank { "（无标题）" })
-        val tag = if (showChannel) Store.channelLabel(this, e.optString("channel").ifBlank { "default" }) else type
+        val (name, type) = splitEventTitle(e.txt("title").ifBlank { "（无标题）" })
+        val tag = if (showChannel) Store.channelLabel(this, e.txt("channel").ifBlank { "default" }) else type
         card.addView(TextView(this).apply {
             text = name
             textSize = 14f
@@ -1361,31 +1361,31 @@ class MainActivity : Activity() {
 
     /** 事件详情：首屏只留名称 + 类型/状态 + 结论（summary/fields）+ 时间（含应答说明）；完整字段与正文收进「原始信息」折叠区。 */
     private fun showEventDetail(e: JSONObject, ended: Boolean, onAck: (() -> Unit)? = null) {
-        val fullTitle = e.optString("title").ifBlank { "（无标题）" }
+        val fullTitle = e.txt("title").ifBlank { "（无标题）" }
         val (name, type) = splitEventTitle(fullTitle)
-        val sev = e.optString("severity")
+        val sev = e.txt("severity")
         val sevLabel = when (sev) { "critical" -> "紧急"; "warn" -> "警告"; else -> "信息" }
-        val isAck = e.optString("state") == "ack"
-        val isDone = e.optString("state") == "done"
+        val isAck = e.txt("state") == "ack"
+        val isDone = e.txt("state") == "done"
         val ackRequired = e.optBoolean("ack_required", true)
         val stText = if (ended) (if (isAck) "已确认" else if (isDone) "已结束" else "已恢复")
                      else (if (ackRequired) "待确认" else "进行中")
-        val start = fmtTime(e.optString("created_at"))
-        val endRaw = e.optString("acked_at").ifBlank { e.optString("updated_at") }
+        val start = fmtTime(e.txt("created_at"))
+        val endRaw = e.txt("acked_at").ifBlank { e.txt("updated_at") }
         val end = fmtTime(endRaw)
-        val dur = isoMillis(e.optString("created_at"))?.let { a ->
+        val dur = isoMillis(e.txt("created_at"))?.let { a ->
             isoMillis(endRaw)?.let { b -> fmtDur(a, b) }
         } ?: ""
-        val channel = e.optString("channel").ifBlank { "default" }
+        val channel = e.txt("channel").ifBlank { "default" }
         val channelLabel = Store.channelLabel(this, channel)
-        val kind = e.optString("kind")
-        val group = e.optString("group")
-        val groupLabel = e.optString("group_label")
+        val kind = e.txt("kind")
+        val group = e.txt("group")
+        val groupLabel = e.txt("group_label")
         val esc = e.optInt("escalate", 0)
-        val note = e.optString("ack_note")
-        val body = e.optString("body")
+        val note = e.txt("ack_note")
+        val body = e.txt("body")
 
-        val clickUrl = e.optString("click_url")
+        val clickUrl = e.txt("click_url")
         val hasClick = clickUrl.startsWith("http://") || clickUrl.startsWith("https://")
         // actions：open_url 作为可点击按钮/行；ack 已由底部「确认」承载，其余未知类型忽略
         data class Act(val label: String, val url: String)
@@ -1393,10 +1393,10 @@ class MainActivity : Activity() {
         val actArr = e.optJSONArray("actions") ?: JSONArray()
         for (i in 0 until actArr.length()) {
             val a = actArr.optJSONObject(i) ?: continue
-            val u = a.optString("url").trim()
-            if (a.optString("action") == "ack" || a.optString("type") == "ack") continue
+            val u = a.txt("url").trim()
+            if (a.txt("action") == "ack" || a.txt("type") == "ack") continue
             if (!(u.startsWith("http://") || u.startsWith("https://"))) continue
-            openActs.add(Act(a.optString("label").ifBlank { "打开" }, u))
+            openActs.add(Act(a.txt("label").ifBlank { "打开" }, u))
         }
         val primaryUrl: String
         val primaryLabel: String
@@ -1407,15 +1407,15 @@ class MainActivity : Activity() {
         } else { primaryUrl = ""; primaryLabel = "" }
         val extraActs = if (hasClick) openActs else openActs.drop(1)
 
-        val head = listOf(type.ifBlank { null }, stText).joinToString(" · ")
-        val sumText = e.optString("summary").trim().ifBlank { summaryLine(body) }
+        val head = listOf(type, stText).filter { it.isNotBlank() }.joinToString(" · ")
+        val sumText = e.txt("summary").trim().ifBlank { summaryLine(body) }
         // fields 自由数组：首屏以「label：value」逐行展示
         val fieldText = buildString {
             val fs = e.optJSONArray("fields") ?: JSONArray()
             for (i in 0 until fs.length()) {
                 val f = fs.optJSONObject(i) ?: continue
-                val fl = f.optString("label").trim()
-                val fv = f.optString("value").trim()
+                val fl = f.txt("label").trim()
+                val fv = f.txt("value").trim()
                 if (fl.isBlank() && fv.isBlank()) continue
                 if (isNotEmpty()) append("\n")
                 append(if (fl.isNotBlank()) "$fl：$fv" else fv)
@@ -1441,9 +1441,9 @@ class MainActivity : Activity() {
             if (kind.isNotBlank()) appendLine("类型 kind：$kind")
             if (group.isNotBlank()) appendLine("分组：${groupLabel.ifBlank { group }}（$group）")
             appendLine("级别：$sevLabel（$sev）")
-            appendLine("key：${e.optString("key")}")
-            appendLine("来源：${e.optString("source")}")
-            appendLine("状态：$stText" + (if (e.optString("mode") == "event") " · 一次性" else "") +
+            appendLine("key：${e.txt("key")}")
+            appendLine("来源：${e.txt("source")}")
+            appendLine("状态：$stText" + (if (e.txt("mode") == "event") " · 一次性" else "") +
                        (if (!ackRequired) " · 无需确认" else ""))
             if (start.isNotBlank()) appendLine("开始时间：$start")
             val endLabel = if (isAck) "确认时间" else if (isDone) "结束时间" else "恢复时间"
@@ -1597,12 +1597,12 @@ class MainActivity : Activity() {
             val arr = try { JSONArray(raw) } catch (_: Exception) { continue }
             for (i in 0 until arr.length()) {
                 val e = arr.optJSONObject(i) ?: continue
-                merged[e.optString("source") + "/" + e.optString("key")] = e
+                merged[e.txt("source") + "/" + e.txt("key")] = e
             }
         }
         val all = merged.values.toList()
-        val ended = all.filter { it.optString("state") != "active" }
-        val auto = ended.filter { it.optString("state") == "resolved" }
+        val ended = all.filter { it.txt("state") != "active" }
+        val auto = ended.filter { it.txt("state") == "resolved" }
         val p = { n: Int -> String.format(java.util.Locale.US, "%02d", n) }
         val today = java.util.Calendar.getInstance().apply {
             set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
@@ -1618,8 +1618,8 @@ class MainActivity : Activity() {
         val byDay = days.associateBy { it.label }
         var totalSec = 0L
         for (e in auto) {
-            val a = isoMillis(e.optString("created_at")) ?: continue
-            val b = isoMillis(e.optString("updated_at")) ?: continue
+            val a = isoMillis(e.txt("created_at")) ?: continue
+            val b = isoMillis(e.txt("updated_at")) ?: continue
             val dur = (b - a) / 1000
             if (dur < 0 || dur >= 86400L * 14) continue
             val c = java.util.Calendar.getInstance().apply { timeInMillis = a }
@@ -1663,8 +1663,8 @@ class MainActivity : Activity() {
             addView(card("${all.size}", "累计告警", 0) {
                 showStatDetail("累计告警", "${all.size} 条（近 14 天）",
                     "自动恢复 ${auto.size} · 人工确认 $ackCount",
-                    "级别：紧急 ${all.count { it.optString("severity") == "critical" }} · 警告 ${all.count { it.optString("severity") == "warn" }} · 信息 ${all.count { it.optString("severity") == "info" }}\n" +
-                    "来源：${all.groupingBy { it.optString("source") }.eachCount().entries.joinToString(" · ") { "${it.key} ${it.value}" }}")
+                    "级别：紧急 ${all.count { it.txt("severity") == "critical" }} · 警告 ${all.count { it.txt("severity") == "warn" }} · 信息 ${all.count { it.txt("severity") == "info" }}\n" +
+                    "来源：${all.groupingBy { it.txt("source") }.eachCount().entries.joinToString(" · ") { "${it.key} ${it.value}" }}")
             })
             addView(card(avg, "平均故障时长", 1) {
                 showStatDetail("平均故障时长", "$avg（自动恢复 ${auto.size} 次）",
@@ -1841,9 +1841,9 @@ class MainActivity : Activity() {
         var critical = 0
         for (i2 in 0 until arr.length()) {
             val e = arr.getJSONObject(i2)
-            if (e.optString("key") != key) {
+            if (e.txt("key") != key) {
                 keep.put(e)
-                if (e.optString("severity") == "critical") critical++
+                if (e.txt("severity") == "critical") critical++
             }
         }
         Store.setEvents(this, keep.toString())

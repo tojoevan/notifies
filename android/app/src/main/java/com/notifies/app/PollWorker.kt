@@ -70,7 +70,7 @@ class PollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         val changes = d.optJSONArray("changes") ?: JSONArray()
         for (i in 0 until changes.length()) {
             val e = changes.getJSONObject(i)
-            if (e.optString("state") != "active") ended.add(e)
+            if (e.txt("state") != "active") ended.add(e)
         }
         recordHistory(ctx, ended)
 
@@ -78,7 +78,7 @@ class PollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         var critical = 0
         for (e in active.values) {
             storeArr.put(e)
-            if (e.optString("severity") == "critical" && Store.isAlerting(ctx, e)) critical++
+            if (e.txt("severity") == "critical" && Store.isAlerting(ctx, e)) critical++
         }
         Store.setEvents(ctx, storeArr.toString())
         Store.pruneHistoryForActive(ctx, storeArr.toString())
@@ -93,9 +93,9 @@ class PollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
             if (!Store.isAlerting(ctx, e)) continue // 草稿通道/关闭通知：静默接收
             val id = Notif.notifId(ctx, e.getString("key"))
             if (id !in shown) {
-                val ch = e.optString("channel").ifBlank { "default" }
+                val ch = e.txt("channel").ifBlank { "default" }
                 val bypass = Store.channelPref(ctx, ch, "bypassQuiet", false) ||
-                    (Store.quietBypass(ctx) && e.optString("severity") == "critical")
+                    (Store.quietBypass(ctx) && e.txt("severity") == "critical")
                 val silent = quiet && !bypass
                 try { Notif.show(ctx, e, silent = silent, badge = critical) }
                 catch (ex: Exception) { Log.e(TAG, "poll notify failed", ex) }
@@ -123,8 +123,8 @@ class PollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
         } catch (_: Exception) {}
         for (e in ended) {
             list.removeAll {
-                it.optString("source") == e.optString("source") &&
-                    it.optString("key") == e.optString("key")
+                it.txt("source") == e.txt("source") &&
+                    it.txt("key") == e.txt("key")
             }
             list.add(0, e)
         }

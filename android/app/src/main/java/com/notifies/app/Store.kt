@@ -1,6 +1,13 @@
 package com.notifies.app
 
 import android.content.Context
+import org.json.JSONObject
+
+/** Android org.json 的 optString 对 JSON null 会返回字面量 "null"；统一转成空串。 */
+fun JSONObject.txt(name: String, fallback: String = ""): String {
+    val v = opt(name)
+    return if (v == null || v === JSONObject.NULL) fallback else v.toString()
+}
 
 /** 轻量本地状态：服务器地址 + 待确认事件 JSON + 升级计数。widget 与前台服务共享。 */
 object Store {
@@ -67,7 +74,7 @@ object Store {
             val arr = org.json.JSONArray(activeJson)
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                keys.add(o.optString("source") + "\u0000" + o.optString("key"))
+                keys.add(o.txt("source") + "\u0000" + o.txt("key"))
             }
         } catch (_: Exception) { return }
         if (keys.isEmpty()) return
@@ -76,7 +83,7 @@ object Store {
         var changed = false
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            if (o.optString("source") + "\u0000" + o.optString("key") in keys) {
+            if (o.txt("source") + "\u0000" + o.txt("key") in keys) {
                 changed = true
                 continue
             }
@@ -94,7 +101,7 @@ object Store {
             val out = org.json.JSONArray()
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val ch = o.optString("channel")
+                val ch = o.txt("channel")
                 if (ch.isNotBlank() && ch != "default") out.put(o)
             }
             out.toString()
@@ -306,7 +313,7 @@ object Store {
 
     fun putSubscription(ctx: Context, channel: String, subscribed: Boolean, prefs: org.json.JSONObject, label: String? = null) {
         val subs = subscriptions(ctx)
-        val oldLabel = subs.optJSONObject(channel)?.optString("label").orEmpty()
+        val oldLabel = subs.optJSONObject(channel)?.txt("label").orEmpty()
         subs.put(channel, org.json.JSONObject().apply {
             put("subscribed", subscribed)
             put("prefs", org.json.JSONObject(prefs.toString()))
@@ -329,7 +336,7 @@ object Store {
 
     /** 是否属于需要提醒的通道：已订阅且未关闭该通道通知。 */
     fun isAlerting(ctx: Context, e: org.json.JSONObject): Boolean {
-        val ch = e.optString("channel").ifBlank { "default" }
+        val ch = e.txt("channel").ifBlank { "default" }
         return isSubscribed(ctx, ch) && channelPref(ctx, ch, "notify", true)
     }
 
@@ -367,9 +374,9 @@ object Store {
 
     fun channelLabel(ctx: Context, channel: String): String {
         val ch = channel.ifBlank { "default" }
-        val sub = subscriptions(ctx).optJSONObject(ch)?.optString("label").orEmpty()
+        val sub = subscriptions(ctx).optJSONObject(ch)?.txt("label").orEmpty()
         if (sub.isNotBlank()) return sub
-        val cached = channelCache(ctx).optJSONObject(ch)?.optString("label").orEmpty()
+        val cached = channelCache(ctx).optJSONObject(ch)?.txt("label").orEmpty()
         return cached.ifBlank { ch }
     }
 
@@ -388,7 +395,7 @@ object Store {
         var n = 0
         for (i in 0 until arr.length()) {
             val e = arr.optJSONObject(i) ?: continue
-            if (e.optString("severity").trim() == "critical" && isAlerting(ctx, e)) n++
+            if (e.txt("severity").trim() == "critical" && isAlerting(ctx, e)) n++
         }
         return n
     }

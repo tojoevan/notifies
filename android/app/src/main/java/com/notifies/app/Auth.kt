@@ -40,10 +40,10 @@ object Auth {
                     val text = resp.body?.string() ?: ""
                     if (resp.isSuccessful) {
                         val j = JSONObject(text)
-                        val token = j.optString("token")
+                        val token = j.txt("token")
                         val u = j.optJSONObject("user") ?: JSONObject()
-                        val name = u.optString("name").ifBlank {
-                            u.optString("username").ifBlank { u.optString("email") }
+                        val name = u.txt("name").ifBlank {
+                            u.txt("username").ifBlank { u.txt("email") }
                         }
                         if (token.isNotBlank()) Store.setAuth(ctx, token, name)
                         main.post { cb(token.isNotBlank(), if (token.isNotBlank()) "成功" else "响应缺少令牌") }
@@ -71,8 +71,8 @@ object Auth {
                 Net.client(ctx).newCall(req).execute().use { resp ->
                     if (resp.isSuccessful) {
                         val j = JSONObject(resp.body?.string() ?: "{}")
-                        val name = j.optString("name").ifBlank {
-                            j.optString("username").ifBlank { j.optString("email") }
+                        val name = j.txt("name").ifBlank {
+                            j.txt("username").ifBlank { j.txt("email") }
                         }
                         if (name.isNotBlank()) Store.setUserName(ctx, name)
                         main.post { cb(true, name) }

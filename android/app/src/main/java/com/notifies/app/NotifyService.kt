@@ -333,7 +333,7 @@ class NotifyService : Service() {
         Store.addReceived(this)
         try {
             val msg = JSONObject(text)
-            when (msg.optString("type")) {
+            when (msg.txt("type")) {
                 "snapshot" -> {
                     val snapSeq = msg.optLong("seq", 0)
                     // 服务端游标小于本地（库重建/回滚）：归零并重新补齐归档，避免断线补偿永久失效
@@ -346,7 +346,7 @@ class NotifyService : Service() {
                     for (i in 0 until arr.length()) {
                         val e = arr.getJSONObject(i)
                         // 只有「需要确认」的 active 才进待确认集合；无需确认的落历史/动态
-                        if (e.optBoolean("ack_required", true) && e.optString("state") == "active") {
+                        if (e.optBoolean("ack_required", true) && e.txt("state") == "active") {
                             active[e.getString("key")] = e
                         }
                     }
@@ -366,7 +366,7 @@ class NotifyService : Service() {
                         val e = arr.getJSONObject(i)
                         val seq = e.optLong("seq", 0)
                         if (seq > maxSeq) maxSeq = seq
-                        if (e.optBoolean("ack_required", true) && e.optString("state") == "active") {
+                        if (e.optBoolean("ack_required", true) && e.txt("state") == "active") {
                             active[e.getString("key")] = e
                         } else {
                             active.remove(e.getString("key"))
@@ -378,10 +378,10 @@ class NotifyService : Service() {
                     reconcile()
                 }
                 "new", "update", "escalate" -> {
-                    if (msg.optString("type") == "new") muted = false // 新消息重新开始响铃
+                    if (msg.txt("type") == "new") muted = false // 新消息重新开始响铃
                     val e = msg.getJSONObject("event")
                     Store.setLastSeq(this, e.optLong("seq", 0))
-                    if (e.optBoolean("ack_required", true) && e.optString("state") == "active") {
+                    if (e.optBoolean("ack_required", true) && e.txt("state") == "active") {
                         active[e.getString("key")] = e
                     } else {
                         active.remove(e.getString("key"))
@@ -414,7 +414,7 @@ class NotifyService : Service() {
             for (i in 0 until arr.length()) list.add(arr.getJSONObject(i))
         } catch (_: Exception) {}
         list.removeAll {
-            it.optString("source") == e.optString("source") && it.optString("key") == e.optString("key")
+            it.txt("source") == e.txt("source") && it.txt("key") == e.txt("key")
         }
         list.add(0, e)
         while (list.size > 100) list.removeAt(list.size - 1)
@@ -429,7 +429,7 @@ class NotifyService : Service() {
         var critical = 0
         for (e in active.values) {
             arr.put(e)
-            if (e.optString("severity") == "critical" && Store.isAlerting(this, e)) critical++
+            if (e.txt("severity") == "critical" && Store.isAlerting(this, e)) critical++
         }
         Store.setEvents(this, arr.toString())
         Store.pruneHistoryForActive(this, arr.toString())
@@ -462,11 +462,11 @@ class NotifyService : Service() {
     private fun showEventNotification(e: JSONObject, silent: Boolean = false) {
         // 未订阅通道（草稿）或关闭了该通道通知：仅落本地列表，不发通知、不响铃
         if (!Store.isAlerting(this, e)) return
-        val badge = active.values.count { it.optString("severity") == "critical" && Store.isAlerting(this, it) }
-        val ch = e.optString("channel").ifBlank { "default" }
+        val badge = active.values.count { it.txt("severity") == "critical" && Store.isAlerting(this, it) }
+        val ch = e.txt("channel").ifBlank { "default" }
         val channelBypass = Store.channelPref(this, ch, "bypassQuiet", false)
         val quiet = Store.inQuietHours(this) && !channelBypass &&
-            !(Store.quietBypass(this) && e.optString("severity") == "critical")
+            !(Store.quietBypass(this) && e.txt("severity") == "critical")
         Notif.show(this, e, silent || quiet, badge)
     }
 
@@ -506,7 +506,7 @@ class NotifyService : Service() {
                 val map = JSONObject()
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
-                    map.put(o.optString("channel"), o)
+                    map.put(o.txt("channel"), o)
                 }
                 Store.setChannelCache(this, map.toString())
                 notifyState()
@@ -650,7 +650,7 @@ class NotifyService : Service() {
         val token = Store.token(this)
         if (server.isBlank() || token.isBlank()) return
         // source 必须由调用方随 Intent 传入：localAck 会先移除 active[key]，不能再依赖 active 查询
-        val src = source.ifBlank { active[key]?.optString("source") ?: "test" }
+        val src = source.ifBlank { active[key]?.txt("source") ?: "test" }
         val body = JSONObject().apply {
             put("source", src)
             put("key", key)

@@ -44,7 +44,7 @@ object Updater {
                     Net.client(ctx).newCall(sreq).execute().use { resp ->
                         if (resp.isSuccessful) {
                             val j = JSONObject(resp.body?.string() ?: "{}")
-                            val latest = j.optString("version").removePrefix("v")
+                            val latest = j.txt("version").removePrefix("v")
                             if (latest.isNotBlank()) {
                                 result = Result(current, latest, newer(latest, current), "$server/download", "$server/download")
                                 Store.setUpdateDiag(ctx, "ok ${Store.diagTime()} latest=$latest hasUpdate=${result.hasUpdate}")
