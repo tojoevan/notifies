@@ -1425,16 +1425,18 @@ class MainActivity : Activity() {
         val endShort = if (start.length >= 5 && end.length >= 11 && end.take(5) == start.take(5)) {
             end.take(11).takeLast(5)
         } else end.take(11)
+        val isResolved = e.txt("state") == "resolved"
         val timeLine = when {
             start.isBlank() -> ""
             ended -> listOf(
-                "${start.take(11)} → $endShort",
-                if (isAck && dur.isNotBlank()) "持续 $dur" else ""
+                if (isResolved) "故障 ${start.take(11)} → 恢复 ${end.take(11)}" else "${start.take(11)} → $endShort",
+                if (!isDone && dur.isNotBlank()) "持续 $dur" else ""
             ).filter { it.isNotBlank() }.joinToString(" · ")
             else -> "${start.take(11)} 起"
         }
         val metaHead = listOf(channelLabel, timeLine).filter { it.isNotBlank() }.joinToString(" · ")
-        val meta = listOf(if (note.isNotBlank()) "说明：$note" else "").filter { it.isNotBlank() }.joinToString("\n")
+        val meta = listOf(metaHead, if (note.isNotBlank()) "说明：$note" else "")
+            .filter { it.isNotBlank() }.joinToString("\n")
         val raw = buildString {
             appendLine("标题：$fullTitle")
             appendLine("通道：$channelLabel（$channel）")
