@@ -1061,8 +1061,8 @@ def _channels_for(owner: str) -> list[dict]:
             "message_count": r["message_count"],
             "active_count": r["active_count"],
             "last_at": r["last_at"],
-            # 未在 subscriptions 中出现的通道：default 隐式订阅，其余默认未订阅（进草稿）
-            "subscribed": bool(sub["subscribed"]) if sub else ch == "default",
+            # default 恒订阅；未在 subscriptions 中出现的其他通道默认未订阅（进草稿）
+            "subscribed": ch == "default" or (bool(sub["subscribed"]) if sub else False),
         })
     for ch, sub in subs.items():
         if ch in seen:
@@ -1071,7 +1071,7 @@ def _channels_for(owner: str) -> list[dict]:
         out.append({
             "channel": ch, "label": sub["label"] or ch,
             "message_count": 0, "active_count": 0, "last_at": "",
-            "subscribed": bool(sub["subscribed"]),
+            "subscribed": ch == "default" or bool(sub["subscribed"]),
         })
     return out
 
@@ -1103,6 +1103,8 @@ async def put_subscription(channel: str, body: SubscriptionIn,
                            user: dict = Depends(require_personal_user)):
     if not _CHANNEL_RE.match(channel):
         return JSONResponse({"error": "bad channel"}, status_code=400)
+    if channel == "default" and not body.subscribed:
+        return JSONResponse({"error": "default channel cannot be unsubscribed"}, status_code=400)
     prefs = body.prefs if isinstance(body.prefs, dict) else {}
     clean = {k: bool(v) for k, v in prefs.items() if k in _SUB_PREF_KEYS}
     ts = now()
@@ -1125,6 +1127,8 @@ async def put_subscription(channel: str, body: SubscriptionIn,
 async def delete_subscription(channel: str, user: dict = Depends(require_personal_user)):
     if not _CHANNEL_RE.match(channel):
         return JSONResponse({"error": "bad channel"}, status_code=400)
+    if channel == "default":
+        return JSONResponse({"error": "default channel cannot be deleted"}, status_code=400)
     with _lock:
         _conn.execute(
             "DELETE FROM subscriptions WHERE owner=? AND device_id='' AND channel=?",

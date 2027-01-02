@@ -298,10 +298,11 @@ object Store {
         ctx.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(K_SUBS, json).apply()
     }
 
-    /** 未显式配置的通道：default 默认已订阅，其余默认未订阅（消息进草稿段）。 */
+    /** 未显式配置的通道：default 恒订阅，其余默认未订阅（消息进草稿段）。 */
     fun isSubscribed(ctx: Context, channel: String): Boolean {
         val ch = channel.ifBlank { "default" }
-        val e = subscriptions(ctx).optJSONObject(ch) ?: return ch == "default"
+        if (ch == "default") return true
+        val e = subscriptions(ctx).optJSONObject(ch) ?: return false
         return e.optBoolean("subscribed", true)
     }
 

@@ -901,13 +901,23 @@ class MainActivity : Activity() {
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(0, dp(2), 0, 0)
             })
-            val subBtn = cardBtn(if (subscribed) "已订阅" else "未订阅", primary = subscribed).apply {
-                textSize = 12f
-                setPadding(dp(6), dp(6), dp(6), dp(6))
-                layoutParams = LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    leftMargin = dp(8)
+            val subBtn: TextView = if (ch == "default") {
+                TextView(this).apply {
+                    text = "默认通道"
+                    textSize = 12f
+                    setTextColor(cMuted)
+                    gravity = Gravity.CENTER
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
                 }
-                setOnClickListener { saveChannel(ch, !Store.isSubscribed(this@MainActivity, ch), prefs, label.takeIf { it != ch }) }
+            } else {
+                cardBtn(if (subscribed) "已订阅" else "未订阅", primary = subscribed).apply {
+                    textSize = 12f
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
+                    setOnClickListener { saveChannel(ch, !Store.isSubscribed(this@MainActivity, ch), prefs, label.takeIf { it != ch }) }
+                }
+            }
+            subBtn.layoutParams = LinearLayout.LayoutParams(dp(72), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = dp(8)
             }
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1078,10 +1088,14 @@ class MainActivity : Activity() {
         val matched = mutableListOf<Pair<JSONObject, Boolean>>()
         active.forEach { matched.add(it to false) }
         val histArr = try { JSONArray(Store.history(this)) } catch (_: Exception) { JSONArray() }
+        val ended = mutableListOf<JSONObject>()
         for (i in 0 until histArr.length()) {
             val e = histArr.optJSONObject(i) ?: continue
-            if (matchesQuery(e, q)) matched.add(e to true)
+            if (matchesQuery(e, q)) ended.add(e)
         }
+        // 本地归档为到达顺序头插，旧事件重放可能插队；按服务端 seq 倒序展示
+        ended.sortByDescending { it.optLong("seq") }
+        ended.forEach { matched.add(it to true) }
         msgTotal = matched.size
         if (matched.isEmpty()) {
             pendingBox.addView(TextView(this).apply {
@@ -1356,7 +1370,8 @@ class MainActivity : Activity() {
         lines.firstOrNull { it.startsWith("判定：") || it.startsWith("判定:") }?.let { return it }
         val bullets = lines.filter { it.startsWith("· ") || it.startsWith("• ") || it.startsWith("- ") }
         if (bullets.isNotEmpty()) return bullets.take(3).joinToString("\n")
-        return lines.firstOrNull { !it.startsWith("http://") && !it.startsWith("https://") } ?: ""
+        return lines.filter { !it.startsWith("http://") && !it.startsWith("https://") }
+            .take(3).joinToString("\n")
     }
 
     /** 事件详情：首屏只留名称 + 类型/状态 + 结论（summary/fields）+ 时间（含应答说明）；完整字段与正文收进「原始信息」折叠区。 */
@@ -1407,7 +1422,8 @@ class MainActivity : Activity() {
         } else { primaryUrl = ""; primaryLabel = "" }
         val extraActs = if (hasClick) openActs else openActs.drop(1)
 
-        val head = listOf(type, stText).filter { it.isNotBlank() }.joinToString(" · ")
+        val headType = type.ifBlank { fullTitle.substringBefore('：').takeIf { it != fullTitle } ?: fullTitle }
+        val head = listOf(headType, stText).filter { it.isNotBlank() }.joinToString(" · ")
         val sumText = e.txt("summary").trim().ifBlank { summaryLine(body) }
         // fields 自由数组：首屏以「label：value」逐行展示
         val fieldText = buildString {
@@ -1746,6 +1762,69 @@ class MainActivity : Activity() {
                 if (byDayText.isNotBlank()) "点击单根柱子查看当天明细\n\n$byDayText" else "")
         }
         statsBox.addView(trendCard)
+
+        statsBox.addView(statTitle("故障时长 Top10"))
+        val top = auto.mapNotNull { e ->
+            val a = isoMillis(e.txt("created_at")) ?: return@mapNotNull null
+            val b = isoMillis(e.txt("updated_at")) ?: return@mapNotNull null
+            val dur = (b - a) / 1000
+            if (dur < 0 || dur >= 86400L * 14) null else Pair(e, dur)
+        }.sortedByDescending { it.second }.take(10)
+        val topCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(0xFFFFFFFF.toInt()); cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), 0xFFECEFF3.toInt())
+            }
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        if (top.isEmpty()) {
+            topCard.addView(TextView(this).apply {
+                text = "近 14 天暂无自动恢复故障"; textSize = 12f; setTextColor(cMuted)
+                setPadding(0, dp(6), 0, dp(6))
+            })
+        } else {
+            for ((idx, item) in top.withIndex()) {
+                val (e, dur) = item
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(7), 0, dp(7))
+                    setOnClickListener {
+                        showStatDetail("故障时长 #${idx + 1}",
+                            e.txt("title").ifBlank { "（无标题）" },
+                            "${fmtDur(0, dur * 1000)} · ${fmtTime(e.txt("created_at"))} → ${fmtTime(e.txt("updated_at"))}",
+                            "来源：${e.txt("source")} · 通道：${e.txt("channel").ifBlank { "default" }}\nkey：${e.txt("key")}")
+                    }
+                }
+                row.addView(TextView(this).apply {
+                    text = "${idx + 1}"; textSize = 12f; setTextColor(cMuted)
+                    setPadding(dp(6), 0, dp(8), 0)
+                })
+                row.addView(TextView(this).apply {
+                    text = e.txt("title").ifBlank { "（无标题）" }
+                    textSize = 13f; setTextColor(cTitle)
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                row.addView(TextView(this).apply {
+                    text = fmtDur(0, dur * 1000); textSize = 12f; setTextColor(0xFFFFA524.toInt())
+                    paint.isFakeBoldText = true
+                    setPadding(dp(8), 0, 0, 0)
+                })
+                topCard.addView(row)
+            }
+        }
+        if (top.isNotEmpty()) topCard.setOnClickListener {
+            showStatDetail("故障时长 Top10",
+                "近 14 天持续最久的 ${top.size} 次自动恢复故障",
+                "与趋势同口径：created_at → updated_at",
+                top.joinToString("\n") { (e, dur) -> "${fmtDur(0, dur * 1000)} · ${e.txt("title")}" })
+        }
+        statsBox.addView(topCard)
     }
 
     /** ISO(UTC) 时间转本地「MM-dd HH:mm:ss」。 */
