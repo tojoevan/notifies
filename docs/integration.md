@@ -48,7 +48,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 
 - **显式声明最稳**：新代码建议显式传 `ack_required: true/false`，将来服务端调整默认规则也不受影响。
 - **运行时回显**：`/api/notify` 返回事件 JSON 含 `ack_required` 与 `state`，发送方可直接断言是否符合预期；对 `ack_required:false` 的消息调 `/api/ack` 会返回 `400`，并自动剔除 `actions` 里的 `ack` 按钮。
-- **能力探测**：`GET /health` 返回 `contract:"v1.1"` 与 `ack_required` 默认规则，接入方可在部署前探测服务端契约版本。
+- **能力探测**：`GET /health` 返回 `contract:"v1.2"` 与 `ack_required` 默认规则，接入方可在部署前探测服务端契约版本。
 
 ## 3. 消息字段速查
 
@@ -59,6 +59,7 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | `title` | 必填，≤120 字 |
 | `channel` / `channel_label` | 订阅与首页分段单位（小写字母数字 `._-`，≤32；缺省 `default`）／显示名（≤24） |
 | `summary` | 一句话结论，通知正文优先取它；不传则取 `body` |
+| `brief` | 四字消息概要（≤4 字），App 列表类型位优先显示；不传则由 App 从标题/kind 兜底推导 |
 | `body` | 详细正文，App 详情与「原始信息」可见 |
 | `kind` | `<领域>.<事件>` 小写点分（如 `infra.host_offline`、`work.backup_failed`），App 按类型位展示 |
 | `fields` | 自由字段 `[{label,value,format?}]`，≤10 项；`format`: `text/code/time/duration`，App 详情逐行展示 |
@@ -66,6 +67,20 @@ curl -s -X POST https://notifies.study3d.com/api/notify \
 | `click_url` | 点击通知打开的外部链接（须 http/https） |
 | `actions` | 按钮数组，≤5 项；白名单 `open_url`（`{type:"open_url",label,url}`）与 `ack`；未知类型忽略 |
 | `data` | 任意 JSON 对象，进「原始信息」附加数据 |
+
+**四字概要标准表**（发送方按 `kind` 填 `brief`，App 列表类型位直接显示）：
+
+| `kind` | `brief` |
+|---|---|
+| `work.project_offline` | 项目离线 |
+| `work.server_offline` | 节点离线 |
+| `work.cert_soon` | 证书临期 |
+| `work.cert_expired` | 证书过期 |
+| `gallery.backup_ok` | 备份成功 |
+| `gallery.backup_failed` | 备份失败 |
+| `gallery.backup_silent` | 备份静默 |
+
+服务端将 `brief` 截断至 4 字；新增 kind 请同步在此表登记四字概要。
 
 ## 4. 告警 + 恢复完整示例
 
@@ -124,7 +139,7 @@ curl -s -X POST $BASE/api/resolved -H "$AUTH" -H 'Content-Type: application/json
 
 - 已结束事件默认保留 14 天（`NOTIFIES_HISTORY_DAYS`）。
 - 限流是按**用户**统计的，同一账号下多个服务共享配额，高频流水请合并或降为 `info` 批量写。
-- 时长/数量截断：`title` 120、`summary` 500、`channel_label` 24、`kind` 48、`fields` ≤10、`actions` ≤5。
+- 时长/数量截断：`title` 120、`summary` 500、`brief` 4、`channel_label` 24、`kind` 48、`fields` ≤10、`actions` ≤5。
 
 ## 6. 接入自检清单
 

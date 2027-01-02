@@ -1328,7 +1328,8 @@ class MainActivity : Activity() {
             "work.cert_expired" -> "证书过期"
             else -> ""
         }
-        val tag = if (showChannel) Store.channelLabel(this, e.txt("channel").ifBlank { "default" }) else type.ifBlank { kindTag }
+        val tag = if (showChannel) Store.channelLabel(this, e.txt("channel").ifBlank { "default" })
+                  else e.txt("brief").ifBlank { type.ifBlank { kindTag } }
         card.addView(TextView(this).apply {
             text = name
             textSize = 14f

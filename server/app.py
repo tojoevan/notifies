@@ -41,7 +41,7 @@ SID_COOKIE = "nt_session"
 STATE_COOKIE = "nt_oidc_state"
 
 SEVERITIES = {"critical", "warn", "info"}
-CONTRACT_VERSION = "v1.1"  # v1.1 起支持 ack_required（显式区分「需要确认」与「无需确认」）
+CONTRACT_VERSION = "v1.2"  # v1.1 ack_required；v1.2 四字概要 brief
 _lock = threading.Lock()
 _rate_lock = threading.Lock()
 _rate_hits: dict = {}
@@ -129,6 +129,10 @@ _ev_cols = {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}
 if "ack_required" not in _ev_cols:
     _conn.execute("ALTER TABLE events ADD COLUMN ack_required INTEGER NOT NULL DEFAULT 1")
     _conn.execute("UPDATE events SET ack_required=0 WHERE mode='event' OR severity='info'")
+# v1.2：四字消息概要，供 App 列表类型位直接显示（≤4 字）
+_ev_cols = {r[1] for r in _conn.execute("PRAGMA table_info(events)").fetchall()}
+if "brief" not in _ev_cols:
+    _conn.execute("ALTER TABLE events ADD COLUMN brief TEXT NOT NULL DEFAULT ''")
 _conn.execute("""CREATE TABLE IF NOT EXISTS subscriptions (
     owner TEXT NOT NULL,
     device_id TEXT NOT NULL DEFAULT '',
@@ -197,6 +201,7 @@ def row2dict(r):
     d["mode"] = d.get("mode") or "state"
     d["ack_required"] = bool(d.get("ack_required", 1))
     d["summary"] = d.get("summary") or ""
+    d["brief"] = d.get("brief") or ""
     d["group"] = d.get("group_key") or ""
     d["group_label"] = d.get("group_label") or ""
     d.pop("group_key", None)
@@ -253,13 +258,14 @@ class NotifyIn(BaseModel):
     body: str = ""
     data: dict = {}
     # 消息 v1：channel（订阅与分段单位）、kind（<领域>.<事件>）、mode（state|event）、
-    # summary（一句话结论）、fields（自由字段数组）、group（聚合键，可选）
+    # summary（一句话结论）、brief（四字概要）、fields（自由字段数组）、group（聚合键，可选）
     channel: str = "default"
     channel_label: str = ""
     kind: str = ""
     mode: str = "state"
     ack_required: bool | None = None
     summary: str = ""
+    brief: str = ""
     fields: list[dict] = []
     group: str = ""
     group_label: str = ""
@@ -872,6 +878,7 @@ async def _ingest(owner: str, source: str, m: dict) -> dict:
         raise MessageError("bad kind（格式：<领域>.<事件>，如 infra.host_offline）")
     mode = "event" if str(m.get("mode") or "state").strip().lower() == "event" else "state"
     summary = str(m.get("summary") or "").strip()[:500]
+    brief = str(m.get("brief") or "").strip()[:4]
     body = str(m.get("body") or "")
     raw_data = m.get("data")
     data = raw_data if isinstance(raw_data, dict) else {}
@@ -910,11 +917,11 @@ async def _ingest(owner: str, source: str, m: dict) -> dict:
         if mode == "state" and old and old["state"] == "active":
             # 同一 key 更新：保留创建时间与升级进度，刷新描述与结构化字段
             _conn.execute(
-                "UPDATE events SET severity=?,title=?,summary=?,body=?,data=?,click_url=?,actions=?,"
+                "UPDATE events SET severity=?,title=?,summary=?,brief=?,body=?,data=?,click_url=?,actions=?,"
                 "channel=?,channel_label=?,kind=?,mode='state',ack_required=?,"
                 "fields=?,group_key=?,group_label=?,updated_at=?,seq=? "
                 "WHERE owner=? AND source=? AND key=?",
-                (severity, title, summary, body, json.dumps(data), click_url,
+                (severity, title, summary, brief, body, json.dumps(data), click_url,
                  json.dumps(actions, ensure_ascii=False), channel, channel_label, kind,
                  int(ack_required), json.dumps(fields, ensure_ascii=False), group_key, group_label,
                  ts, seq, owner, source, key))
@@ -925,11 +932,11 @@ async def _ingest(owner: str, source: str, m: dict) -> dict:
             initial_state = "active" if (mode == "state" or ack_required) else "done"
             _conn.execute(
                 "INSERT OR REPLACE INTO events"
-                "(owner,source,key,severity,title,summary,body,data,click_url,actions,"
+                "(owner,source,key,severity,title,summary,brief,body,data,click_url,actions,"
                 "channel,channel_label,kind,mode,ack_required,fields,group_key,group_label,"
                 "state,escalate,seq,created_at,updated_at,acked_at,ack_note) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,NULL,NULL)",
-                (owner, source, key, severity, title, summary, body, json.dumps(data),
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,NULL,NULL)",
+                (owner, source, key, severity, title, summary, brief, body, json.dumps(data),
                  click_url, json.dumps(actions, ensure_ascii=False), channel, channel_label, kind,
                  mode, int(ack_required), json.dumps(fields, ensure_ascii=False), group_key,
                  group_label, initial_state, seq, ts, ts))
@@ -1289,11 +1296,12 @@ _AGENT_GUIDE = {
     "ack_required": "是否需要人工确认并填说明（布尔，可选）。缺省：state+warn/critical 需确认，"
                     "event 与 info 不需确认；critical 强制需确认。不需确认的消息不进待确认、不计角标",
     "channel": "消息分组，App 首页按已订阅 channel 分段；新 channel 会进「草稿」段，可先 list_channels 查看",
+    "brief": "四字消息概要（≤4 字），用于 App 列表类型位显示，如 项目离线 / 证书临期 / 备份成功",
     "fields": "补充键值对，最多 10 个：[{\"label\":\"节点\",\"value\":\"GXY_66\",\"format\":\"text\"}]，"
               "format 可选 text / code / time / duration",
     "actions": "按钮，最多 5 个：{\"type\":\"ack\",\"label\":\"确认\"} 或 "
                "{\"type\":\"open_url\",\"label\":\"查看\",\"url\":\"https://...\"}",
-    "limits": "title≤120、summary≤500、data≤4KB；每用户默认 60 条/分钟",
+    "limits": "title≤120、summary≤500、brief≤4、data≤4KB；每用户默认 60 条/分钟",
 }
 
 mcp = FastMCP(
@@ -1346,6 +1354,7 @@ async def send_message(
     kind: str,
     title: str,
     summary: str = "",
+    brief: str = "",
     severity: str = "info",
     channel: str = "default",
     channel_label: str = "",
@@ -1366,6 +1375,7 @@ async def send_message(
     - kind 用 `<领域>.<事件>`（如 infra.host_offline、infra.cert_expiring、backup.completed）；severity：critical / warn / info。
     - ack_required 控制是否需人工确认并填说明；缺省 state+warn/critical 需确认，event 与 info 不需确认，critical 强制需确认。
     - channel 决定 App 首页分组与订阅；新 channel 进「草稿」段，可先 list_channels 查看已有通道。
+    - brief 为 ≤4 字概要，显示在 App 列表类型位（如 项目离线 / 证书临期 / 备份成功）。
     - fields: [{"label":"节点","value":"GXY_66","format":"text"}]；actions: [{"type":"ack","label":"确认"}] 或
       [{"type":"open_url","label":"查看","url":"https://..."}]；url 为点击通知打开的链接。
     """
@@ -1389,7 +1399,7 @@ async def send_message(
         raise ValueError("data 超过 4KB")
     try:
         row = await _ingest(ag["sub"], ag["source"], {
-            "kind": kind, "title": title, "summary": summary, "severity": severity,
+            "kind": kind, "title": title, "summary": summary, "brief": brief, "severity": severity,
             "channel": channel, "channel_label": channel_label, "key": key, "mode": md,
             "fields": fields or [], "group": group, "group_label": group_label,
             "click_url": url, "actions": actions or [], "data": data or {},
