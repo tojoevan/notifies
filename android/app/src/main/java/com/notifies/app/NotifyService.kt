@@ -462,12 +462,11 @@ class NotifyService : Service() {
     private fun showEventNotification(e: JSONObject, silent: Boolean = false) {
         // 未订阅通道（草稿）或关闭了该通道通知：仅落本地列表，不发通知、不响铃
         if (!Store.isAlerting(this, e)) return
-        val badge = active.values.count { it.txt("severity") == "critical" && Store.isAlerting(this, it) }
         val ch = e.txt("channel").ifBlank { "default" }
         val channelBypass = Store.channelPref(this, ch, "bypassQuiet", false)
         val quiet = Store.inQuietHours(this) && !channelBypass &&
             !(Store.quietBypass(this) && e.txt("severity") == "critical")
-        Notif.show(this, e, silent || quiet, badge)
+        Notif.show(this, e, silent || quiet)
     }
 
     /** 同步账号级订阅与频道目录（多端共享；WS 连上/下拉刷新时拉取）。 */

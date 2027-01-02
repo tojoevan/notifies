@@ -36,7 +36,7 @@ object Notif {
         nm.createNotificationChannel(silent)
     }
 
-    fun show(ctx: Context, e: JSONObject, silent: Boolean = false, badge: Int = 0) {
+    fun show(ctx: Context, e: JSONObject, silent: Boolean = false) {
         val sev = e.txt("severity")
         val channel = if (silent) NotifyService.CH_SILENT else when (sev) {
             "critical" -> NotifyService.CH_CRITICAL
@@ -97,7 +97,8 @@ object Notif {
         builder.setSmallIcon(R.drawable.ic_stat_notify)
             .setContentTitle(displayTitle)
             .setContentText(body)
-            .setNumber(badge)
+            // 每条通知只代表 1 条未读；HyperOS 会把多条通知的 setNumber 相加，传总数会翻倍
+            .setNumber(1)
             .setBadgeIconType(Notification.BADGE_ICON_SMALL)
             .setOngoing(false) // HyperOS 下 ongoing 通知不计入桌面角标，必须保持 false
             .setOnlyAlertOnce(true) // 同一条消息更新/重建只响一次，不再反复弹横幅

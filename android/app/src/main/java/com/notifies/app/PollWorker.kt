@@ -97,7 +97,7 @@ class PollWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) {
                 val bypass = Store.channelPref(ctx, ch, "bypassQuiet", false) ||
                     (Store.quietBypass(ctx) && e.txt("severity") == "critical")
                 val silent = quiet && !bypass
-                try { Notif.show(ctx, e, silent = silent, badge = critical) }
+                try { Notif.show(ctx, e, silent = silent) }
                 catch (ex: Exception) { Log.e(TAG, "poll notify failed", ex) }
             }
         }
