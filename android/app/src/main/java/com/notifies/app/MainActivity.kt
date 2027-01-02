@@ -1763,13 +1763,35 @@ class MainActivity : Activity() {
         }
         statsBox.addView(trendCard)
 
-        statsBox.addView(statTitle("故障时长 Top10"))
-        val top = auto.mapNotNull { e ->
-            val a = isoMillis(e.txt("created_at")) ?: return@mapNotNull null
-            val b = isoMillis(e.txt("updated_at")) ?: return@mapNotNull null
+        statsBox.addView(statTitle("项目故障时长 Top10"))
+        // 标题冒号后为项目名；聚合消息（「N 项异常」）正文按「· 标题」逐条分拆
+        fun projectOf(title: String): String {
+            val t = title.trim().trimStart('·').trim()
+            val c = t.lastIndexOf('：').let { if (it >= 0) it else t.lastIndexOf(':') }
+            return if (c >= 0) t.substring(c + 1).trim().ifBlank { t } else t
+        }
+        fun splitProjects(e: JSONObject): List<String> {
+            val parts = e.txt("body").split('\n').map { it.trim() }
+                .filter { it.startsWith("·") }.map { projectOf(it.removePrefix("·")) }
+            return parts.ifEmpty { listOf(projectOf(e.txt("title").ifBlank { "（无标题）" })) }
+        }
+        class ProjStat(var sec: Long = 0, val items: MutableList<String> = mutableListOf())
+        val byProj = LinkedHashMap<String, ProjStat>()
+        for (e in auto) {
+            val a = isoMillis(e.txt("created_at")) ?: continue
+            val b = isoMillis(e.txt("updated_at")) ?: continue
             val dur = (b - a) / 1000
-            if (dur < 0 || dur >= 86400L * 14) null else Pair(e, dur)
-        }.sortedByDescending { it.second }.take(10)
+            if (dur < 0 || dur >= 86400L * 14) continue
+            val parts = splitProjects(e)
+            val each = dur / parts.size // 聚合消息无单项时长，均摊避免总时长虚高
+            for (name in parts) {
+                val s = byProj.getOrPut(name) { ProjStat() }
+                s.sec += each
+                s.items.add("${fmtDur(0, each * 1000)} · ${fmtTime(e.txt("created_at"))} → " +
+                    "${fmtTime(e.txt("updated_at"))} · ${e.txt("title")}")
+            }
+        }
+        val top = byProj.entries.sortedByDescending { it.value.sec }.take(10)
         val topCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
@@ -1788,16 +1810,15 @@ class MainActivity : Activity() {
             })
         } else {
             for ((idx, item) in top.withIndex()) {
-                val (e, dur) = item
+                val (name, stat) = item
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, dp(7), 0, dp(7))
                     setOnClickListener {
-                        showStatDetail("故障时长 #${idx + 1}",
-                            e.txt("title").ifBlank { "（无标题）" },
-                            "${fmtDur(0, dur * 1000)} · ${fmtTime(e.txt("created_at"))} → ${fmtTime(e.txt("updated_at"))}",
-                            "来源：${e.txt("source")} · 通道：${e.txt("channel").ifBlank { "default" }}\nkey：${e.txt("key")}")
+                        showStatDetail("项目故障时长 #${idx + 1}", name,
+                            "累计 ${fmtDur(0, stat.sec * 1000)} · ${stat.items.size} 次",
+                            stat.items.joinToString("\n"))
                     }
                 }
                 row.addView(TextView(this).apply {
@@ -1805,13 +1826,13 @@ class MainActivity : Activity() {
                     setPadding(dp(6), 0, dp(8), 0)
                 })
                 row.addView(TextView(this).apply {
-                    text = e.txt("title").ifBlank { "（无标题）" }
+                    text = name
                     textSize = 13f; setTextColor(cTitle)
                     maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 row.addView(TextView(this).apply {
-                    text = fmtDur(0, dur * 1000); textSize = 12f; setTextColor(0xFFFFA524.toInt())
+                    text = fmtDur(0, stat.sec * 1000); textSize = 12f; setTextColor(0xFFFFA524.toInt())
                     paint.isFakeBoldText = true
                     setPadding(dp(8), 0, 0, 0)
                 })
@@ -1819,10 +1840,11 @@ class MainActivity : Activity() {
             }
         }
         if (top.isNotEmpty()) topCard.setOnClickListener {
-            showStatDetail("故障时长 Top10",
-                "近 14 天持续最久的 ${top.size} 次自动恢复故障",
-                "与趋势同口径：created_at → updated_at",
-                top.joinToString("\n") { (e, dur) -> "${fmtDur(0, dur * 1000)} · ${e.txt("title")}" })
+            showStatDetail("项目故障时长 Top10",
+                "近 14 天累计最长的 ${top.size} 个项目",
+                "聚合告警按项目分拆、时长均摊；同项目多次累加",
+                top.joinToString("\n") { (name, stat) ->
+                    "${fmtDur(0, stat.sec * 1000)} · $name（${stat.items.size} 次）" })
         }
         statsBox.addView(topCard)
     }
