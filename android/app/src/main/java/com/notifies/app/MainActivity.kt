@@ -1323,7 +1323,12 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(dp(7), dp(7)).apply { rightMargin = dp(10) }
         })
         val (name, type) = splitEventTitle(e.txt("title").ifBlank { "（无标题）" })
-        val tag = if (showChannel) Store.channelLabel(this, e.txt("channel").ifBlank { "default" }) else type
+        val kindTag = when (e.txt("kind")) {
+            "work.cert_soon" -> "证书临期"
+            "work.cert_expired" -> "证书过期"
+            else -> ""
+        }
+        val tag = if (showChannel) Store.channelLabel(this, e.txt("channel").ifBlank { "default" }) else type.ifBlank { kindTag }
         card.addView(TextView(this).apply {
             text = name
             textSize = 14f
@@ -1341,7 +1346,7 @@ class MainActivity : Activity() {
             ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setPadding(dp(8), 0, 0, 0)
-        }, LinearLayout.LayoutParams(dp(if (showChannel) 84 else 56), ViewGroup.LayoutParams.WRAP_CONTENT))
+        }, LinearLayout.LayoutParams(dp(if (showChannel) 84 else 60), ViewGroup.LayoutParams.WRAP_CONTENT))
         // 右侧列固定列宽、左对齐，时间/确认从同一位置开始
         val ackRequired = e.optBoolean("ack_required", true)
         if (ended || !ackRequired) card.addView(TextView(this).apply {
